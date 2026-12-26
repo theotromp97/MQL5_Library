@@ -52,6 +52,7 @@ private:
    void              CalculatePNL();
 
    int               PriceDigits();
+   bool              GetClosedOutcome(double &exitPrice, double &realized);
    void              LogStatusChange(TradeStatus from, TradeStatus to, string eventName, string orderType = "");
    void              LogOperationError(string eventName, string op, string orderType = "", double volume = 0.0, double price = 0.0);
    void              LogPartialClosed(double volume);
@@ -162,6 +163,7 @@ public:
 
    void              Update()
      {
+      TradeStatus from = status;
       UpdateStatus();
 
       // Update Entries
@@ -173,6 +175,9 @@ public:
          AddExit();
 
       CalculatePNL();
+
+      if(status != from)
+         LogStatusChange(from, status, status == Status_Closed ? "closed" : "status_changed");
 
       // set old status to trigger one shots
       lastStatus = status;
@@ -397,7 +402,7 @@ bool Trade::Close()
      }
    else
      {
-      LogOperationError("close_failed", "close");
+      LogOperationError("close_failed", "close", "", totalVolume, averageEntry);
       return false;
      }
    return true;
@@ -483,13 +488,10 @@ void              Trade::AddEntry()
 void              Trade::UpdateStatus()
   {
 // status cancelled and opened are set on entry/cancel
-   TradeStatus from = status;
    if(PositionSelectByTicket(ticketID))
       status = Status_Filled;
    if(IsFilled() && ! PositionSelectByTicket(ticketID))
       status = Status_Closed;
-   if(status != from)
-      LogStatusChange(from, status, status == Status_Closed ? "closed" : "status_changed");
   }
 
 //+------------------------------------------------------------------+
@@ -532,13 +534,13 @@ void Trade::SetTakeProfitAbs(double absTakeProfit)
       ok = tradeManager.OrderModify(ticketID, averageEntry, stopLoss, takeProfit, ORDER_TIME_GTC, 0);
    if(!ok)
      {
-      LogOperationError("modify_failed", IsFilled() ? "modify_position" : "modify_order");
+      LogOperationError("modify_failed", IsFilled() ? "modify_position" : "modify_order", "", 0.0, takeProfit);
       return;
      }
    LogEvent ev = Logger.Info("Trade", "tp_changed");
    ev.Int("ticket", (long)ticketID);
-   ev.Price("old", oldValue, PriceDigits());
-   ev.Price("new", takeProfit, PriceDigits());
+   ev.Price("old", oldValue, PriceDigits(), true);
+   ev.Price("new", takeProfit, PriceDigits(), true);
    ev.Emit();
   }
 
@@ -559,13 +561,13 @@ void Trade::SetTakeProfitRel(double relTakeProfit)
       ok = tradeManager.OrderModify(ticketID, averageEntry, stopLoss, takeProfit, ORDER_TIME_GTC, 0);
    if(!ok)
      {
-      LogOperationError("modify_failed", IsFilled() ? "modify_position" : "modify_order");
+      LogOperationError("modify_failed", IsFilled() ? "modify_position" : "modify_order", "", 0.0, takeProfit);
       return;
      }
    LogEvent ev = Logger.Info("Trade", "tp_changed");
    ev.Int("ticket", (long)ticketID);
-   ev.Price("old", oldValue, PriceDigits());
-   ev.Price("new", takeProfit, PriceDigits());
+   ev.Price("old", oldValue, PriceDigits(), true);
+   ev.Price("new", takeProfit, PriceDigits(), true);
    ev.Emit();
   }
 
@@ -585,13 +587,13 @@ void Trade::SetStopLossAbs(double absStopLoss)
       ok = tradeManager.OrderModify(ticketID, averageEntry, stopLoss, takeProfit, ORDER_TIME_GTC, 0);
    if(!ok)
      {
-      LogOperationError("modify_failed", IsFilled() ? "modify_position" : "modify_order");
+      LogOperationError("modify_failed", IsFilled() ? "modify_position" : "modify_order", "", 0.0, stopLoss);
       return;
      }
    LogEvent ev = Logger.Info("Trade", "sl_changed");
    ev.Int("ticket", (long)ticketID);
-   ev.Price("old", oldValue, PriceDigits());
-   ev.Price("new", stopLoss, PriceDigits());
+   ev.Price("old", oldValue, PriceDigits(), true);
+   ev.Price("new", stopLoss, PriceDigits(), true);
    ev.Emit();
   }
 
@@ -613,13 +615,13 @@ void Trade::SetStopLossRel(double relStopLoss)
       ok = tradeManager.OrderModify(ticketID, averageEntry, stopLoss, takeProfit, ORDER_TIME_GTC, 0);
    if(!ok)
      {
-      LogOperationError("modify_failed", IsFilled() ? "modify_position" : "modify_order");
+      LogOperationError("modify_failed", IsFilled() ? "modify_position" : "modify_order", "", 0.0, stopLoss);
       return;
      }
    LogEvent ev = Logger.Info("Trade", "sl_changed");
    ev.Int("ticket", (long)ticketID);
-   ev.Price("old", oldValue, PriceDigits());
-   ev.Price("new", stopLoss, PriceDigits());
+   ev.Price("old", oldValue, PriceDigits(), true);
+   ev.Price("new", stopLoss, PriceDigits(), true);
    ev.Emit();
   }
 
@@ -656,13 +658,46 @@ void Trade::LogStatusChange(TradeStatus from, TradeStatus to, string eventName, 
    if(eventName == "closed")
      {
       double exitPrice = GetLastExitPrice();
+      double realized = realizedPNL;
+      double histPrice = 0.0;
+      double histRealized = 0.0;
+      if(GetClosedOutcome(histPrice, histRealized))
+        {
+         if(histPrice != 0.0)
+            exitPrice = histPrice;
+         realized = histRealized;
+        }
       if(exitPrice == 0.0)
          exitPrice = tradeManager.ResultPrice();
       ev.Price("exit_price", exitPrice, PriceDigits());
-      ev.Num("realized_pnl", realizedPNL, 2);
-      ev.Num("total_pnl", totalPNL, 2);
+      ev.Num("realized_pnl", realized, 2);
+      ev.Num("total_pnl", realized + unrealizedPNL, 2);
      }
    ev.Emit();
+  }
+
+bool Trade::GetClosedOutcome(double &exitPrice, double &realized)
+  {
+   exitPrice = 0.0;
+   realized = 0.0;
+   bool found = false;
+   HistorySelectByPosition(ticketID);
+   int total = HistoryDealsTotal();
+   for(int i = 0; i < total; i++)
+     {
+      ulong dealTicket = HistoryDealGetTicket(i);
+      if(dealTicket == 0)
+         continue;
+      long dealType = HistoryDealGetInteger(dealTicket, DEAL_TYPE);
+      long dealEntry = HistoryDealGetInteger(dealTicket, DEAL_ENTRY);
+      if((dealType == DEAL_TYPE_BUY || dealType == DEAL_TYPE_SELL) && dealEntry == DEAL_ENTRY_OUT)
+        {
+         exitPrice = HistoryDealGetDouble(dealTicket, DEAL_PRICE);
+         realized += HistoryDealGetDouble(dealTicket, DEAL_PROFIT);
+         found = true;
+        }
+     }
+   return found;
   }
 
 void Trade::LogOperationError(string eventName, string op, string orderType, double volume, double price)

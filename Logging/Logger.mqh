@@ -185,25 +185,25 @@ public:
       AddRaw(key, LoggerJsonString(value), LoggerQuoteHuman(value));
      }
 
-   void              Int(string key, long value)
+   void              Int(string key, long value, bool includeZero = false)
      {
-      if(value == 0)
+      if(value == 0 && !includeZero)
          return;
       string s = IntegerToString(value);
       AddRaw(key, s, s);
      }
 
-   void              Num(string key, double value, int digits = 2)
+   void              Num(string key, double value, int digits = 2, bool includeZero = false)
      {
-      if(value == 0.0)
+      if(value == 0.0 && !includeZero)
          return;
       string s = LoggerDoubleToJson(value, digits);
       AddRaw(key, s, s);
      }
 
-   void              Price(string key, double value, int digits = -1)
+   void              Price(string key, double value, int digits = -1, bool includeZero = false)
      {
-      if(value == 0.0)
+      if(value == 0.0 && !includeZero)
          return;
       if(digits < 0)
          digits = _Digits;
@@ -527,7 +527,13 @@ private:
       if(!allowed)
          return;
 
-      if(countEvent)
+      // Serialise the event through LogEvent's public accessors.
+      string line = SerializeEvent(ev);
+      bool sinkWasDisabled = m_fileSinkDisabled;
+      WriteEventLine(line);
+
+      // Count only events that were actually written to the file sink.
+      if(countEvent && !sinkWasDisabled && !m_fileSinkDisabled)
         {
          m_eventCount++;
          if(level == LogLevel_Error)
@@ -538,11 +544,6 @@ private:
          if(ev.Source() == "Trade" && ev.EventName() == "closed" && !ev.IsRollup())
             m_tradesClosedCount++;
         }
-
-      // Serialise the event.
-      // LogEvent owns its fields; CLogger is a friend through explicit accessors.
-      string line = SerializeEvent(ev);
-      WriteEventLine(line);
      }
 
    string            SerializeEvent(LogEvent &ev)
@@ -661,8 +662,8 @@ private:
       start.Str("symbol", m_symbol);
       start.Str("timeframe", m_timeframe);
       start.Int("period", m_period);
-      start.Bool("tester", m_tester);
-      start.Bool("optimization", m_optimization);
+      start.Bool("tester", m_tester, true);
+      start.Bool("optimization", m_optimization, true);
       start.Str("account_mode", m_accountMode);
       start.Str("batch", m_batch);
       if(ArraySize(m_paramNames) > 0)
@@ -743,11 +744,11 @@ private:
 
       LogEvent stop(LogLevel_Info, "Logger", "run_stopped");
       stop.Str("run_id", m_runId);
-      stop.Int("duration_ms", duration);
-      stop.Int("errors", m_errorCount);
-      stop.Int("warns", m_warnCount);
-      stop.Int("trades_closed", m_tradesClosedCount);
-      stop.Int("events", m_eventCount);
+      stop.Int("duration_ms", duration, true);
+      stop.Int("errors", m_errorCount, true);
+      stop.Int("warns", m_warnCount, true);
+      stop.Int("trades_closed", m_tradesClosedCount, true);
+      stop.Int("events", m_eventCount, true);
 
       if(m_tester)
         {

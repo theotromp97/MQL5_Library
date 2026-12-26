@@ -86,7 +86,7 @@ public:
         {
          LogEvent ev = Logger.Info("Gui", "button_clicked");
          ev.Str("name", name);
-         ev.Int("return_code", returnCode);
+         ev.Int("return_code", returnCode, true);
          ev.Emit();
         }
       return clicked;

@@ -403,8 +403,8 @@ bool HedgeTrade::Open(string _symbol, TradeDirection direction, double volume, d
       ev.Str("direction", TradeDirectionName(direction));
       ev.Num("volume", volume, 2);
       ev.Price("entry", entry, HedgeSymbolDigits(symbol));
-      ev.Num("profit_distance", profitDistance);
-      ev.Num("hedge_distance", hedgeDistance);
+      ev.Num("profit_distance", profitDistance, HedgeSymbolDigits(symbol));
+      ev.Num("hedge_distance", hedgeDistance, HedgeSymbolDigits(symbol));
       ev.Int("initial_ticket", (long)initialTrade.ticketID);
       ev.Emit();
      }
@@ -442,8 +442,8 @@ void HedgeTrade::LogStatusChange(HedgeStatus from, HedgeStatus to)
    ev.Str("to", HedgeStatusName(to));
    if(closing)
      {
-      ev.Num("realized_pnl", realizedPNL, 2);
-      ev.Num("total_pnl", totalPNL, 2);
+      ev.Num("realized_pnl", initialTrade.realizedPNL + hedgeTrade.realizedPNL, 2);
+      ev.Num("total_pnl", initialTrade.totalPNL + hedgeTrade.totalPNL, 2);
       ev.Num("collected_profit", _collectedProfit, 2);
      }
    ev.Emit();
@@ -501,8 +501,8 @@ void HedgeTrade::LogDistanceChange(string eventName, double oldValue, double new
    LogEvent ev = Logger.Info("HedgeTrade", eventName);
    ev.Int("initial_ticket", (long)initialTrade.ticketID);
    ev.Int("hedge_ticket", (long)hedgeTrade.ticketID);
-   ev.Num("old", oldValue);
-   ev.Num("new", newValue);
+   ev.Num("old", oldValue, HedgeSymbolDigits(symbol), true);
+   ev.Num("new", newValue, HedgeSymbolDigits(symbol), true);
    ev.Emit();
   }
 

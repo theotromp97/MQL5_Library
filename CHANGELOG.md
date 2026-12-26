@@ -11,6 +11,11 @@ Entry format:
 - **Requested by:** <project and/or `.scratch/<feature-slug>` ticket or issue link>
 ```
 
+## 2026-12-26 - Fix structured logging review findings
+- **What:** `run_started` now always carries `tester`/`optimization` booleans and zero `run_stopped` counts/duration; `LogEvent::Int`/`Num`/`Price` accept `includeZero` for fields that must appear even when zero (`tp_changed`/`sl_changed` `old`/`new`, `profit_distance_changed`/`hedge_distance_changed` `old`/`new`, `button_clicked` `return_code`); HedgeTrade distances round to symbol digits; event counts only include events actually written before the file sink failed; Trade `Update()` emits its status transition after `AddExit()`/`CalculatePNL()` and closed outcomes read history deals so `exit_price`/`realized_pnl` are populated; failed close/modify errors include the attempted volume/price; HedgeTrade rollup close P&L uses updated child P&L.
+- **Why:** Make Summary leaf/rollup outcomes and zero-valued fields accurate for human and AI analysis.
+- **Requested by:** `MQL5_Projects` `.scratch/library-logging` (code review of tickets `01`-`05`).
+
 ## 2026-12-26 — Instrument Trade, HedgeTrade, TradeBasket, BasketHedgeTrade, and Gui with structured logging
 - **What:** Added structured `Logger` events to `Trade/Trade.mqh` (order/fill/cancel/close events, single status-transition helper, TP/SL changes, entry/exit/partial-close events, operation errors with retcode/description), `HedgeTrade/HedgeTrade.mqh` (opened, hedge order placed, distance changes, trimmed, status transitions, close requested, rollup close, errors), `TradeBasket/TradeBasket.mqh` (trade added/removed at Debug, basket status changes with counts, rollup close, cancel failure), `BasketHedgeTrade/BasketHedgeTrade.mqh` (existing `TransitionToState` only; the incomplete stub was not otherwise changed), and `Gui/*.mqh` (button clicks only when clicked, container collapse without duplicate click, Debug lifecycle events, Error failures). Replaced stray `Print`/`printf`/`Alert` calls with Logger events. Observed Trade closes from `Update()` emit `closed` so Summary mode counts leaf outcomes; `Logger` numeric output now normalises rounded negative zero to `0`.
 - **Why:** Record what strategies and GUI objects actually did in comparable JSONL runs without changing trading logic or constructors.
