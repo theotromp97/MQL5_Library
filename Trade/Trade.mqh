@@ -9,6 +9,7 @@
 
 #include <Trade\Trade.mqh>
 #include <MQL5_Library\Trade\TradeClasses.mqh>
+#include <MQL5_Library\Trade\Interfaces\iTrade.mqh>
 #include <MQL5_Library\HelpFunctions.mqh>
 #include <MQL5_Library\Gui\Arrow.mqh>
 

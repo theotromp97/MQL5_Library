@@ -88,13 +88,16 @@ public:
    void              SetObjectStyle(ObjectStyle &_objectStyle)
      {
       objectStyle = _objectStyle;
+      
+      if(created)
+        {
+        objectStyle.Apply(name);
+        }
      }
 
    bool              Show()
      {
       return Create();
-      if(created)
-         return true;
      }
 
    bool              Hide()
@@ -154,10 +157,30 @@ public:
       y = _y;
       if(!ObjectSetInteger(0, name, OBJPROP_XDISTANCE, x))
          return false;
-      if(! ObjectSetInteger(0, name, OBJPROP_YDISTANCE, y))
+      if(!ObjectSetInteger(0, name, OBJPROP_YDISTANCE, y))
          return false;
       return true;
+     }
 
+
+//+------------------------------------------------------------------+
+//|                                                                  |
+//+------------------------------------------------------------------+
+
+   bool              SetPosition(double _y)
+     {
+      if(!created)
+        {
+         y_start = _y;
+         y_end = _y;
+         return true;
+        }
+
+      y_start = _y;
+      y_end = _y;
+      if(!ObjectSetDouble(0, name, OBJPROP_PRICE, _y))
+         return false;
+      return true;
      }
    //+------------------------------------------------------------------+
    //|                                                                  |

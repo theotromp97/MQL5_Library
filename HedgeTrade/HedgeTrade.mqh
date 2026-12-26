@@ -8,7 +8,7 @@
 #property version "1.00"
 
 #include <MQL5_Library\Trade\Trade.mqh>
-#include <MQL5_Library\Trade\HedgeClasses.mqh>
+#include <MQL5_Library\HedgeTrade\HedgeClasses.mqh>
 
 //+------------------------------------------------------------------+
 //|                                                                  |

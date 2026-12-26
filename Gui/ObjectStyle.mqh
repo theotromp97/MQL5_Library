@@ -88,4 +88,6 @@ public:
 ObjectStyle objectDefaultGray();
 ObjectStyle objectDefaultDarkGray(clrDarkGray, 1, clrBlack);
 ObjectStyle objectDefaultWhite(clrWhite, 1, clrBlack);
+ObjectStyle objectDefaultGreen(clrGreen, 1, clrBlack);
+ObjectStyle objectDefaultRed(clrRed, 1, clrBlack);
 //+------------------------------------------------------------------+

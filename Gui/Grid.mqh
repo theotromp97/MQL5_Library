@@ -6,6 +6,7 @@
 #property copyright "Copyright 2025, MetaQuotes Ltd."
 #property link      "https://www.mql5.com"
 #include <MQL5_Library\Gui\GuiObject.mqh>
+#include <MQL5_Library\Gui\Container.mqh>
 
 struct GridCell
   {
@@ -29,6 +30,22 @@ private:
 
    int               GetMaxWidth() {return ArrayMaximum(cellWidth, 0);}
    int               GetMaxHeight() {return ArrayMaximum(cellHeight, 0);}
+
+   int               GetTotalWidth()
+     {
+      int total = 0;
+      for(int i = 0; i < ArraySize(cellWidth); i++)
+         total += cellWidth[i];
+      return total;
+     }
+
+   int               GetTotalHeight()
+     {
+      int total = 0;
+      for(int i = 0; i < ArraySize(cellHeight); i++)
+         total += cellHeight[i];
+      return total;
+     }
 
 
 
@@ -59,6 +76,9 @@ public:
          return false;
         }
 
+      if(child == NULL)
+         return false;
+
       // Get cell index
       int index = GetCellIndex(row, column);
       if(index > ArraySize(children))
@@ -71,6 +91,13 @@ public:
       children[index].row = row;
       children[index].column = column;
       children[index].obj = child;
+
+      // Keep the measured cell sizes up to date so GetWidth()/GetHeight() can
+      // report the grid size before it is created (needed for nested grids)
+      if(cellWidth[column] < child.GetWidth())
+         cellWidth[column] = child.GetWidth();
+      if(cellHeight[row] < child.GetHeight())
+         cellHeight[row] = child.GetHeight();
       return true;
      }
 
@@ -165,6 +192,11 @@ public:
       return InitializeLayout();
      }
 
+   bool              SetPosition(double _y)
+     {
+      return false;
+     }
+
    //+------------------------------------------------------------------+
    //|                                                                  |
    //+------------------------------------------------------------------+
@@ -214,8 +246,8 @@ public:
 
    int               GetX()         { return x;       }
    int               GetY()         { return y;       }
-   int               GetWidth()     { return 0;   }
-   int               GetHeight()    { return 0;  }
+   int               GetWidth()     { return GetTotalWidth();  }
+   int               GetHeight()    { return GetTotalHeight(); }
 
    ENUM_OBJECT       GetObjectType() {return 0;}
 

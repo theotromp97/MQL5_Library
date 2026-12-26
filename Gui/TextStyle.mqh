@@ -41,6 +41,6 @@ public:
 //+------------------------------------------------------------------+
 //|                                                                  |
 //+------------------------------------------------------------------+
-TextStyle textDefaultBlack();
+TextStyle textDefaultBlack(10, clrBlack,"Tahoma");
 TextStyle textDefaultWhite(10, clrWhite,"Tahoma");
 //+------------------------------------------------------------------+

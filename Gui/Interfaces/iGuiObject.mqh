@@ -24,6 +24,7 @@ interface   iGuiObject
    bool              ApplyObjectStyle();
    bool              Move(int _relX, int _relY);
    bool              SetPosition(int _x, int _y);
+   bool              SetPosition(double _y);
    bool              SetWidth(int _width);
    bool              SetHeight(int _height);
    //bool              SetAbsolutePositionToRelative(int _x, int _y);
