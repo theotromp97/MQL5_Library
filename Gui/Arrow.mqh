@@ -28,10 +28,14 @@ public:
       if(created)
          return true;
       if(!ObjectCreate(0, name, objectType, 0, x_start, y_start, x_end, y_end))
+        {
+         LogObjectFailure("create_arrow");
          return false;
+        }
       objectStyle.Apply(name);
       visible = true;
       created = true;
+      LogObjectEvent("object_created");
       return true;
      }
   };

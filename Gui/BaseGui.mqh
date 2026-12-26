@@ -1,3 +1,21 @@
+#include <MQL5_Library\Logging\Logger.mqh>
+
+void BaseGuiLogFailure(string op, string name, int error)
+  {
+   LogEvent ev = Logger.Error("Gui", "object_failed");
+   ev.Str("op", op);
+   ev.Str("name", name);
+   ev.Int("error", error);
+   ev.Emit();
+  }
+
+void BaseGuiLogLifecycle(string eventName, string name)
+  {
+   LogEvent ev = Logger.Debug("Gui", eventName);
+   ev.Str("name", name);
+   ev.Emit();
+  }
+
 class BaseGui
   {
 public:
@@ -24,7 +42,7 @@ bool BaseGui::CreateRectangle(string name, int x, int y, int width, int height, 
   {
    if(!ObjectCreate(0,name,OBJ_RECTANGLE_LABEL,0,0,0))
      {
-      Print("Failed to create the button! Error code = ",GetLastError());
+      BaseGuiLogFailure("create_rectangle", name, GetLastError());
       return(false);
      }
    ObjectSetInteger(0, name, OBJPROP_BORDER_COLOR, clrBlack);
@@ -37,6 +55,7 @@ bool BaseGui::CreateRectangle(string name, int x, int y, int width, int height, 
    ObjectSetInteger(0, name, OBJPROP_YDISTANCE, y);
    ObjectSetInteger(0, name, OBJPROP_XSIZE, width);
    ObjectSetInteger(0, name, OBJPROP_YSIZE, height);
+   BaseGuiLogLifecycle("object_created", name);
    return true;
   }
 //+------------------------------------------------------------------+
@@ -44,7 +63,7 @@ bool BaseGui::CreateButton(string name, string text, int x, int y,int width, int
   {
    if(!ObjectCreate(0,name,OBJ_BUTTON,0,0,0))
      {
-      Print("Failed to create the button! Error code = ",GetLastError());
+      BaseGuiLogFailure("create_button", name, GetLastError());
       return(false);
      }
    ObjectSetString(0, name, OBJPROP_TEXT, text);
@@ -54,6 +73,7 @@ bool BaseGui::CreateButton(string name, string text, int x, int y,int width, int
    ObjectSetInteger(0, name, OBJPROP_YSIZE, height);
    ObjectSetInteger(0, name, OBJPROP_COLOR, txtColor);
    ObjectSetInteger(0, name, OBJPROP_BGCOLOR, bgColor);
+   BaseGuiLogLifecycle("object_created", name);
    return true;
   }
 
@@ -62,7 +82,7 @@ bool BaseGui::CreateInput(string name, int x, int y,int width, int height, strin
   {
    if(!ObjectCreate(0,name,OBJ_EDIT,0,0,0))
      {
-      Print("Failed to create the button! Error code = ",GetLastError());
+      BaseGuiLogFailure("create_input", name, GetLastError());
       return(false);
      }
    ObjectSetInteger(0, name, OBJPROP_XDISTANCE, x);
@@ -73,6 +93,7 @@ bool BaseGui::CreateInput(string name, int x, int y,int width, int height, strin
    ObjectSetInteger(0, name, OBJPROP_COLOR, clrBlack);
    ObjectSetInteger(0, name, OBJPROP_BGCOLOR, clrWhite);
    ObjectSetInteger(0, name, OBJPROP_BORDER_COLOR, clrBlack);
+   BaseGuiLogLifecycle("object_created", name);
    return true;
   }
 
@@ -81,7 +102,7 @@ bool BaseGui::CreateText(string name, string text, int x, int y,int width, int h
   {
    if(!ObjectCreate(0,name,OBJ_LABEL,0,0,0))
      {
-      Print("Failed to create the button! Error code = ",GetLastError());
+      BaseGuiLogFailure("create_text", name, GetLastError());
       return(false);
      }
    ObjectSetString(0, name, OBJPROP_TEXT, text);
@@ -92,6 +113,7 @@ bool BaseGui::CreateText(string name, string text, int x, int y,int width, int h
    ObjectSetInteger(0, name, OBJPROP_YSIZE, height);
    ObjectSetInteger(0, name, OBJPROP_COLOR, textColor);
    ObjectSetInteger(0, name, OBJPROP_BGCOLOR, bgColor);
+   BaseGuiLogLifecycle("object_created", name);
    return true;
   }
 //+------------------------------------------------------------------+
@@ -102,7 +124,7 @@ bool BaseGui::GetInput(string name, string &text)
 //--- get object text
    if(!ObjectGetString(0,name,OBJPROP_TEXT,0,text))
      {
-      Print("failed to get the text! Error code = ",GetLastError());
+      BaseGuiLogFailure("get_text", name, GetLastError());
       return(false);
      }
 //--- successful execution
@@ -116,7 +138,7 @@ bool BaseGui::SetText(string name, string text)
 //--- get object text
    if(!ObjectSetString(0,name,OBJPROP_TEXT,0,text))
      {
-      Print("failed to get the text! Error code = ",GetLastError());
+      BaseGuiLogFailure("set_text", name, GetLastError());
       return(false);
      }
 //--- successful execution
@@ -128,18 +150,24 @@ bool BaseGui::CreateHline(string name, double price, color clr)
   {
    if(!ObjectCreate(0,name,OBJ_HLINE,0,0, price))
      {
-      Print("Failed to create the button! Error code = ",GetLastError());
+      BaseGuiLogFailure("create_hline", name, GetLastError());
       return(false);
      }
    ObjectSetInteger(0, name, OBJPROP_COLOR, clr);
    ObjectSetInteger(0, name, OBJPROP_STYLE, STYLE_DASH);
+   BaseGuiLogLifecycle("object_created", name);
    return true;
   }
 //+------------------------------------------------------------------+
 void BaseGui::ShowButton(string _name, bool _show)
   {
    bool hidden  = !_show;
-   ObjectSetInteger(0, _name, OBJPROP_HIDDEN, hidden);
+   if(!ObjectSetInteger(0, _name, OBJPROP_HIDDEN, hidden))
+     {
+      BaseGuiLogFailure("set_hidden", _name, GetLastError());
+      return;
+     }
+   BaseGuiLogLifecycle(_show ? "object_shown" : "object_hidden", _name);
   }
 //+------------------------------------------------------------------+
 

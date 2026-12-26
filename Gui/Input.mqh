@@ -29,22 +29,41 @@ public:
      {
       if(created)
          return true;
-      //         Print("Failed to create the button! Error code = ",GetLastError());
-      //
       if(!ObjectCreate(0, name, objectType, 0, 0, 0))
+        {
+         LogObjectFailure("create_input");
          return(false);
+        }
       if(!ObjectSetString(0, name, OBJPROP_TEXT, text))
+        {
+         LogObjectFailure("set_text");
          return false;
+        }
       if(!ObjectSetInteger(0, name, OBJPROP_XDISTANCE, x))
+        {
+         LogObjectFailure("set_position");
          return false;
+        }
       if(!ObjectSetInteger(0, name, OBJPROP_YDISTANCE, y))
+        {
+         LogObjectFailure("set_position");
          return false;
+        }
       if(!ObjectSetInteger(0, name, OBJPROP_XSIZE, width))
+        {
+         LogObjectFailure("set_width");
          return false;
+        }
       if(!ObjectSetInteger(0, name, OBJPROP_YSIZE, height))
+        {
+         LogObjectFailure("set_height");
          return false;
+        }
       if(!ObjectSetInteger(0, name, OBJPROP_BACK, false))
+        {
+         LogObjectFailure("set_back");
          return false;
+        }
 
       // Apply styles
       if(!textStyle.Apply(name))
@@ -54,6 +73,7 @@ public:
 
       visible = true;
       created = true;
+      LogObjectEvent("object_created");
       return true;
      }
    string            GetText()

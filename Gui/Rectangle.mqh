@@ -27,31 +27,58 @@ public:
       {  
       if(created)
          return true;
-//         Print("Failed to create the button! Error code = ",GetLastError());
       if(!ObjectCreate(0, name, objectType, 0, 0, 0))
+        {
+         LogObjectFailure("create_rectangle");
          return(false);
+        }
       if(!ObjectSetInteger(0, name, OBJPROP_XDISTANCE, x))
+        {
+         LogObjectFailure("set_position");
          return false;
+        }
       if(!ObjectSetInteger(0, name, OBJPROP_YDISTANCE, y))
+        {
+         LogObjectFailure("set_position");
          return false;
+        }
       if(!ObjectSetInteger(0, name, OBJPROP_XSIZE, width))
+        {
+         LogObjectFailure("set_width");
          return false;
+        }
       if(!ObjectSetInteger(0, name, OBJPROP_YSIZE, height))
+        {
+         LogObjectFailure("set_height");
          return false;
+        }
       if(!ObjectSetInteger(0, name, OBJPROP_FILL,true))
+        {
+         LogObjectFailure("set_fill");
          return false;
+        }
       if(!ObjectSetInteger(0, name, OBJPROP_ZORDER,-1))
+        {
+         LogObjectFailure("set_zorder");
          return false;
+        }
       if(!ObjectSetInteger(0, name, OBJPROP_STYLE,STYLE_SOLID))
+        {
+         LogObjectFailure("set_style");
          return false;
+        }
       if(!ObjectSetInteger(0, name, OBJPROP_BORDER_TYPE, BORDER_FLAT))
+        {
+         LogObjectFailure("set_border_type");
          return false;
+        }
       // Apply styles
       if(!objectStyle.Apply(name))
          return false;
     
       visible = true;
       created = true;
+      LogObjectEvent("object_created");
       return true;
      }
 

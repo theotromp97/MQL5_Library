@@ -115,7 +115,7 @@ string LoggerDoubleToJson(double value, int digits)
       if(StringSubstr(s, StringLen(s) - 1, 1) == ".")
          s = StringSubstr(s, 0, StringLen(s) - 1);
      }
-   if(s == "-0" || s == "")
+   if(s == "-0" || s == "-0.0" || s == "")
       s = "0";
    return s;
   }

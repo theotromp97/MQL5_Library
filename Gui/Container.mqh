@@ -231,6 +231,10 @@ public:
            }
         }
       collapsed = !collapsed;
+      LogEvent ev = Logger.Info("Gui", "container_collapsed");
+      ev.Str("name", name);
+      ev.Bool("collapsed", collapsed, true);
+      ev.Emit();
       return true;
      }
 
@@ -246,7 +250,10 @@ public:
       SetAbsolutePositionToRelative(x, y + headerHeight, child);
       if(created)
         {
-         printf("Object added but not yet created");
+         LogEvent ev = Logger.Error("Gui", "add_object_failed");
+         ev.Str("container", name);
+         ev.Str("reason", "container already created");
+         ev.Emit();
          return false;
         }
       if(!childArray.Add(child))
@@ -259,7 +266,7 @@ public:
    //+------------------------------------------------------------------+
    int               IsClicked()
      {
-      if(btnCollapse.IsClicked(true))
+      if(btnCollapse.IsClickedQuiet(true))
         {
          ToggleCollapse();
          return BTN_RetVal_None;

@@ -6,8 +6,18 @@
 //+------------------------------------------------------------------+
 //|                                                                  |
 //+------------------------------------------------------------------+
-
-
+string TradeBasketStatusName(TradeBasketStatus value)
+  {
+   switch(value)
+     {
+      case BasketStatus_Open:          return "open";
+      case BasketStatus_PartialFilled: return "partial_filled";
+      case BasketStatus_Filled:        return "filled";
+      case BasketStatus_Closed:        return "closed";
+      case BasketStatus_Cancelled:     return "cancelled";
+     }
+   return "none";
+  }
 
 //+------------------------------------------------------------------+
 //|                                                                  |
@@ -57,6 +67,9 @@ public:
       // TODO error handling
       // add trade to basket
       AddArray(tradeArray, t);
+      LogEvent ev = Logger.Debug("TradeBasket", "trade_added");
+      ev.Int("ticket", (long)t.ticketID);
+      ev.Emit();
       return true;
      }
 
@@ -68,6 +81,9 @@ public:
          if(tradeArray[i].ticketID == t.ticketID)
            {
             ArrayRemove(tradeArray, i, 1);
+            LogEvent ev = Logger.Debug("TradeBasket", "trade_removed");
+            ev.Int("ticket", (long)t.ticketID);
+            ev.Emit();
             return true;
            }
         }
@@ -100,6 +116,11 @@ public:
            {
             if(!tradeArray[i].Cancel())
               {
+               LogEvent ev = Logger.Error("TradeBasket", "cancel_open_failed");
+               ev.Int("ticket", (long)tradeArray[i].ticketID);
+               ev.Int("retcode", tradeArray[i].LastRetcode());
+               ev.Str("retcode_desc", tradeArray[i].LastRetcodeDescription());
+               ev.Emit();
                return false;
               }
            }
@@ -113,6 +134,7 @@ public:
 //+------------------------------------------------------------------+
 void TradeBasket::UpdateStatus()
   {
+   TradeBasketStatus from = status;
    int open = 0, filled = 0, closed = 0, cancelled = 0;
 
    for(int i = 0; i < ArraySize(tradeArray); i++)
@@ -154,6 +176,21 @@ void TradeBasket::UpdateStatus()
 
    if(open + filled + closed + cancelled == 0)
       status = BasketStatus_None;                           // No other status
+
+   if(status != from)
+     {
+      bool closing = (status == BasketStatus_Closed);
+      LogEvent ev = Logger.Info("TradeBasket", closing ? "closed" : "basket_status_changed");
+      if(closing)
+         ev.Rollup(true);
+      ev.Str("from", TradeBasketStatusName(from));
+      ev.Str("to", TradeBasketStatusName(status));
+      ev.Int("open", open);
+      ev.Int("filled", filled);
+      ev.Int("closed", closed);
+      ev.Int("cancelled", cancelled);
+      ev.Emit();
+     }
   }
 
 //+------------------------------------------------------------------+

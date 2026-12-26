@@ -11,6 +11,11 @@ Entry format:
 - **Requested by:** <project and/or `.scratch/<feature-slug>` ticket or issue link>
 ```
 
+## 2026-12-26 — Instrument Trade, HedgeTrade, TradeBasket, BasketHedgeTrade, and Gui with structured logging
+- **What:** Added structured `Logger` events to `Trade/Trade.mqh` (order/fill/cancel/close events, single status-transition helper, TP/SL changes, entry/exit/partial-close events, operation errors with retcode/description), `HedgeTrade/HedgeTrade.mqh` (opened, hedge order placed, distance changes, trimmed, status transitions, close requested, rollup close, errors), `TradeBasket/TradeBasket.mqh` (trade added/removed at Debug, basket status changes with counts, rollup close, cancel failure), `BasketHedgeTrade/BasketHedgeTrade.mqh` (existing `TransitionToState` only; the incomplete stub was not otherwise changed), and `Gui/*.mqh` (button clicks only when clicked, container collapse without duplicate click, Debug lifecycle events, Error failures). Replaced stray `Print`/`printf`/`Alert` calls with Logger events. Observed Trade closes from `Update()` emit `closed` so Summary mode counts leaf outcomes; `Logger` numeric output now normalises rounded negative zero to `0`.
+- **Why:** Record what strategies and GUI objects actually did in comparable JSONL runs without changing trading logic or constructors.
+- **Requested by:** `MQL5_Projects` `.scratch/library-logging` (tickets `02-log-trade-and-hedge`, `03-log-baskets`, `04-log-gui`).
+
 ## 2026-12-26 — Add structured logging core (`Logger`)
 - **What:** Added `Logging/Logger.mqh` (`CLogger Logger`) with readable JSONL events, `Error`/`Warn`/`Info`/`Debug` levels, `Full`/`Summary` modes, lazy initialisation, per-run `current.jsonl`/`runs.jsonl`/`runs\<run_id>.jsonl` artifacts under `FILE_COMMON\Logs\MQL5_Library\<Program>\`, run parameters, optional archive, retention pruning, optional console echo, and non-fatal file failures. Existing library classes do not call it yet.
 - **Why:** Give humans and AI a structured record of strategy behaviour and comparable run outcomes without changing library class constructors.
