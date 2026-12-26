@@ -44,14 +44,9 @@ string LoggerLevelToString(LogLevel level)
 
 string LoggerLevelToLabel(LogLevel level)
   {
-   switch(level)
-     {
-      case LogLevel_Error: return "ERROR";
-      case LogLevel_Warn:  return "WARN";
-      case LogLevel_Info:  return "INFO";
-      case LogLevel_Debug: return "DEBUG";
-     }
-   return "INFO";
+   string s = LoggerLevelToString(level);
+   StringToUpper(s);
+   return s;
   }
 
 string LoggerEscapeJson(string value)
@@ -170,11 +165,6 @@ private:
      }
 
 public:
-                      LogEvent()
-     {
-      m_level = LogLevel_Info;
-      m_rollup = false;
-     }
                       LogEvent(LogLevel level, string source, string eventName)
      {
       m_level = level;
@@ -285,7 +275,6 @@ private:
    bool              m_initialized;
    bool              m_fileSinkDisabled;
    bool              m_runStopped;
-   bool              m_runStartedWritten;
    string            m_lastError;
 
    LogLevel          m_level;
@@ -304,9 +293,9 @@ private:
    string            m_symbol;
    string            m_timeframe;
    string            m_accountMode;
+   int               m_period;
    bool              m_tester;
    bool              m_optimization;
-   bool              m_singleProcess;
    datetime          m_startTime;
    uint              m_startTick;
    double            m_startBalance;
@@ -321,19 +310,31 @@ private:
    int               m_tradesClosedCount;
    int               m_eventCount;
 
-   string            GetTimestamp()
+   datetime          NowServer()
      {
       datetime now = TimeTradeServer();
       if(now <= 0)
          now = TimeCurrent();
-      return LoggerTimestamp(now);
+      return now;
+     }
+
+   string            GetTimestamp()
+     {
+      return LoggerTimestamp(NowServer());
      }
 
    string            RootPath()
      {
       if(m_pathRootSet)
          return m_pathRoot;
-      return "Logs\\MQL5_Library\\" + LoggerSanitizeName(m_program);
+      string program = m_program;
+      if(program == "")
+        {
+         program = MQLInfoString(MQL_PROGRAM_NAME);
+         if(program == "")
+            program = "Unknown";
+        }
+      return "Logs\\MQL5_Library\\" + LoggerSanitizeName(program);
      }
 
    string            FilePath(string relative)
@@ -358,17 +359,13 @@ private:
         }
      }
 
-   void              SetLastError(string message)
-     {
-      m_lastError = message;
-     }
-
-   void              DisableFileSink(string op)
+   void              DisableFileSink(string op, int err = -1)
      {
       if(m_fileSinkDisabled)
          return;
       m_fileSinkDisabled = true;
-      int err = GetLastError();
+      if(err < 0)
+         err = GetLastError();
       m_lastError = StringFormat("%s failed, error %d", op, err);
       Print("[Logger] file sink disabled: ", m_lastError);
      }
@@ -389,6 +386,7 @@ private:
       if(handle == INVALID_HANDLE && !truncate)
         {
          // File may not exist yet; create it.
+         ResetLastError();
          handle = FileOpen(relativePath, FILE_WRITE | FILE_TXT | FILE_ANSI | FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_COMMON);
         }
       if(handle == INVALID_HANDLE)
@@ -398,13 +396,24 @@ private:
         }
 
       if(!truncate)
-         FileSeek(handle, 0, SEEK_END);
-
-      bool ok = (FileWriteString(handle, line + "\n") > 0);
-      FileClose(handle);
-      if(!ok)
         {
-         DisableFileSink("FileWriteString(" + relativePath + ")");
+         ResetLastError();
+         if(!FileSeek(handle, 0, SEEK_END))
+           {
+            int seekErr = GetLastError();
+            FileClose(handle);
+            DisableFileSink("FileSeek(" + relativePath + ")", seekErr);
+            return false;
+           }
+        }
+
+      ResetLastError();
+      uint written = FileWriteString(handle, line + "\n");
+      int writeErr = GetLastError();
+      FileClose(handle);
+      if(written == 0)
+        {
+         DisableFileSink("FileWriteString(" + relativePath + ")", writeErr);
          return false;
         }
       return true;
@@ -412,7 +421,7 @@ private:
 
    void              PruneDetailFiles()
      {
-      if(m_optimization || m_retention <= 0)
+      if(m_retention <= 0)
          return;
 
       string filter = RootPath() + "\\runs\\*.jsonl";
@@ -424,8 +433,11 @@ private:
       if(search == INVALID_HANDLE)
          return;
 
+      string ownFile = m_runId + ".jsonl";
       do
         {
+         if(name == ownFile)
+            continue;
          string full = RootPath() + "\\runs\\" + name;
          long modified = FileGetInteger(full, FILE_MODIFY_DATE, true);
          int n = ArraySize(names);
@@ -437,9 +449,12 @@ private:
       while(FileFindNext(search, name));
       FileFindClose(search);
 
+      // Leave room for the run that is about to write its own detail file.
+      int keepOthers = m_retention - 1;
+      if(keepOthers < 0)
+         keepOthers = 0;
       int total = ArraySize(names);
-      // Keep room for the run that is about to write its own detail file.
-      while(total >= m_retention)
+      while(total > keepOthers)
         {
          int oldest = 0;
          for(int i = 1; i < total; i++)
@@ -448,12 +463,6 @@ private:
                oldest = i;
            }
          string victim = RootPath() + "\\runs\\" + names[oldest];
-         // Do not delete the currently active file.
-         if(names[oldest] == m_runId + ".jsonl")
-           {
-            times[oldest] = 0x7FFFFFFFFFFFFFFF;
-            continue;
-           }
          FileDelete(victim, FILE_COMMON);
          for(int i = oldest; i < total - 1; i++)
            {
@@ -494,19 +503,7 @@ private:
 
    void              EmitDirect(LogEvent &ev, bool countEvent)
      {
-      if(countEvent)
-         m_eventCount++;
-
       LogLevel level = ev.Level();
-      if(level == LogLevel_Error)
-         m_errorCount++;
-      else
-         if(level == LogLevel_Warn)
-            m_warnCount++;
-
-      if(ev.Source() == "Trade" && ev.EventName() == "closed" && !ev.IsRollup())
-         m_tradesClosedCount++;
-
       bool isLifecycle = (ev.Source() == "Logger" && (ev.EventName() == "run_started" || ev.EventName() == "run_stopped"));
       if(!isLifecycle && level > m_level)
          return;
@@ -523,16 +520,29 @@ private:
             allowed = true;
         }
 
+      // Console echo follows the active level threshold, independent of the file mode filter.
+      if(m_console && !m_optimization)
+         Print(HumanEvent(ev));
+
       if(!allowed)
          return;
+
+      if(countEvent)
+        {
+         m_eventCount++;
+         if(level == LogLevel_Error)
+            m_errorCount++;
+         else
+            if(level == LogLevel_Warn)
+               m_warnCount++;
+         if(ev.Source() == "Trade" && ev.EventName() == "closed" && !ev.IsRollup())
+            m_tradesClosedCount++;
+        }
 
       // Serialise the event.
       // LogEvent owns its fields; CLogger is a friend through explicit accessors.
       string line = SerializeEvent(ev);
       WriteEventLine(line);
-
-      if(m_console && !m_optimization)
-         Print(HumanEvent(ev));
      }
 
    string            SerializeEvent(LogEvent &ev)
@@ -600,6 +610,7 @@ private:
       if(m_program == "")
          m_program = "Unknown";
       m_symbol = _Symbol;
+      m_period = PeriodSeconds() / 60;
       string tf = EnumToString((ENUM_TIMEFRAMES)_Period);
       StringReplace(tf, "PERIOD_", "");
       m_timeframe = tf;
@@ -615,7 +626,6 @@ private:
 
       m_tester = (MQLInfoInteger(MQL_TESTER) != 0);
       m_optimization = (MQLInfoInteger(MQL_OPTIMIZATION) != 0);
-      m_singleProcess = !m_optimization;
 
       if(!m_levelSet)
          m_level = LogLevel_Info;
@@ -624,18 +634,18 @@ private:
       if(m_retention <= 0)
          m_retention = 100;
 
-      m_startTime = TimeTradeServer();
-      if(m_startTime <= 0)
-         m_startTime = TimeCurrent();
+      m_startTime = NowServer();
       m_startTick = GetTickCount();
       m_startBalance = AccountInfoDouble(ACCOUNT_BALANCE);
       m_startEquity = AccountInfoDouble(ACCOUNT_EQUITY);
 
+      ulong micro = GetMicrosecondCount();
+      MathSrand((int)((micro & 0x7FFFFFFF) ^ (ulong)GetTickCount()));
       m_runId = LoggerSanitizeName(TimeToString(m_startTime, TIME_DATE | TIME_MINUTES | TIME_SECONDS));
       StringReplace(m_runId, "-", "");
       StringReplace(m_runId, ":", "");
       StringReplace(m_runId, ".", "");
-      m_runId += "_" + IntegerToString((long)(GetTickCount() % 100000));
+      m_runId += "_" + IntegerToString((long)(micro % 1000000)) + "_" + IntegerToString(MathRand() % 10000);
 
       EnsureFolder(RootPath());
       EnsureFolder(RootPath() + "\\runs");
@@ -650,6 +660,7 @@ private:
       start.Str("program", m_program);
       start.Str("symbol", m_symbol);
       start.Str("timeframe", m_timeframe);
+      start.Int("period", m_period);
       start.Bool("tester", m_tester);
       start.Bool("optimization", m_optimization);
       start.Str("account_mode", m_accountMode);
@@ -658,10 +669,8 @@ private:
         {
          start.Raw("params", BuildParamsJson(), BuildParamsHuman());
         }
-      m_runStartedWritten = true;
       EmitDirect(start, false);
       m_eventIsRunStart = false;
-      m_runStartedWritten = true;
      }
 
    void              AppendRunSummary(string line)
@@ -673,16 +682,14 @@ private:
 
    string            BuildSummaryLine()
      {
-      datetime now = TimeTradeServer();
-      if(now <= 0)
-         now = TimeCurrent();
       long duration = (long)GetTickCount() - (long)m_startTick;
       string s = "{";
-      s += "\"ts\":" + LoggerJsonString(LoggerTimestamp(now));
+      s += "\"ts\":" + LoggerJsonString(LoggerTimestamp(NowServer()));
       s += ",\"run_id\":" + LoggerJsonString(m_runId);
       s += ",\"program\":" + LoggerJsonString(m_program);
       s += ",\"symbol\":" + LoggerJsonString(m_symbol);
       s += ",\"timeframe\":" + LoggerJsonString(m_timeframe);
+      s += ",\"period\":" + IntegerToString(m_period);
       if(m_batch != "")
          s += ",\"batch\":" + LoggerJsonString(m_batch);
       if(m_tester)
@@ -732,12 +739,8 @@ private:
 
    void              EmitRunStopped()
      {
-      datetime now = TimeTradeServer();
-      if(now <= 0)
-         now = TimeCurrent();
       long duration = (long)GetTickCount() - (long)m_startTick;
 
-      m_eventIsRunStart = true; // treat as a new/truncating-capable marker only if current wasn't started
       LogEvent stop(LogLevel_Info, "Logger", "run_stopped");
       stop.Str("run_id", m_runId);
       stop.Int("duration_ms", duration);
@@ -771,24 +774,7 @@ private:
 
       // run_stopped must be written regardless of Summary filtering.
       string line = SerializeEvent(stop);
-      WriteLine(FilePath("runs\\" + m_runId + ".jsonl"), line, false);
-      if(!m_currentStarted && !m_optimization)
-         WriteLine(FilePath("current.jsonl"), line, true);
-      else
-         if(!m_optimization)
-            WriteLine(FilePath("current.jsonl"), line, false);
-      if(m_archive)
-        {
-         string archive = "archive\\" + m_runId + ".jsonl";
-         if(!m_archiveStarted)
-           {
-            EnsureFolder(RootPath() + "\\archive");
-            WriteLine(FilePath(archive), line, true);
-            m_archiveStarted = true;
-           }
-         else
-            WriteLine(FilePath(archive), line, false);
-        }
+      WriteEventLine(line);
       if(m_console && !m_optimization)
          Print(HumanEvent(stop));
 
@@ -801,7 +787,6 @@ public:
       m_initialized = false;
       m_fileSinkDisabled = false;
       m_runStopped = false;
-      m_runStartedWritten = false;
       m_detailFileStarted = false;
       m_currentStarted = false;
       m_archiveStarted = false;
@@ -820,10 +805,10 @@ public:
       m_program = "";
       m_symbol = "";
       m_timeframe = "";
+      m_period = 0;
       m_accountMode = "";
       m_tester = false;
       m_optimization = false;
-      m_singleProcess = true;
       m_startTime = 0;
       m_startTick = 0;
       m_startBalance = 0.0;
@@ -834,7 +819,7 @@ public:
       m_eventCount = 0;
      }
 
-   void              Configure(int level = -1, int mode = -1, int console = -1, int archive = -1, int retention = -1, string pathRoot = "")
+   void              Configure(int level = -1, int mode = -1, int console = -1, int archive = -1, int retention = -1, string pathRoot = "", string batch = "")
      {
       if(level >= LogLevel_Error && level <= LogLevel_Debug)
         {
@@ -852,13 +837,43 @@ public:
          m_archive = (archive != 0);
       if(retention >= 0)
          m_retention = (retention == 0) ? 100 : retention;
+      if(batch != "")
+         m_batch = batch;
       if(pathRoot != "")
         {
          m_pathRoot = pathRoot;
          m_pathRootSet = true;
          if(m_initialized)
+           {
+            EnsureFolder(RootPath());
             EnsureFolder(RootPath() + "\\runs");
+            if(m_archive)
+               EnsureFolder(RootPath() + "\\archive");
+           }
         }
+     }
+
+   void              ResetRunHistory(bool clearIndex = true)
+     {
+      EnsureFolder(RootPath() + "\\runs");
+      string filter = RootPath() + "\\runs\\*.jsonl";
+      string name;
+      ResetLastError();
+      long search = FileFindFirst(filter, name, FILE_COMMON);
+      if(search != INVALID_HANDLE)
+        {
+         do
+           {
+            FileDelete(RootPath() + "\\runs\\" + name, FILE_COMMON);
+           }
+         while(FileFindNext(search, name));
+         FileFindClose(search);
+        }
+      if(clearIndex)
+         FileDelete(FilePath("runs.jsonl"), FILE_COMMON);
+      m_detailFileStarted = false;
+      m_currentStarted = false;
+      m_archiveStarted = false;
      }
 
    void              SetLevel(LogLevel level)

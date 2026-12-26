@@ -11,6 +11,11 @@ Entry format:
 - **Requested by:** <project and/or `.scratch/<feature-slug>` ticket or issue link>
 ```
 
+## 2026-12-26 — Add structured logging core (`Logger`)
+- **What:** Added `Logging/Logger.mqh` (`CLogger Logger`) with readable JSONL events, `Error`/`Warn`/`Info`/`Debug` levels, `Full`/`Summary` modes, lazy initialisation, per-run `current.jsonl`/`runs.jsonl`/`runs\<run_id>.jsonl` artifacts under `FILE_COMMON\Logs\MQL5_Library\<Program>\`, run parameters, optional archive, retention pruning, optional console echo, and non-fatal file failures. Existing library classes do not call it yet.
+- **Why:** Give humans and AI a structured record of strategy behaviour and comparable run outcomes without changing library class constructors.
+- **Requested by:** `MQL5_Projects` `.scratch/library-logging` (ticket `01-logger-core`).
+
 ## Current state (2026-12-26)
 
 Baseline summary of the existing modules before this changelog started; older history is in git.
