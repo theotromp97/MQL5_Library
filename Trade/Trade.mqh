@@ -7,6 +7,9 @@
 #property link      "https://www.mql5.com"
 #property version   "1.00"
 
+#ifndef MQL5_LIBRARY_TRADE_MQH
+#define MQL5_LIBRARY_TRADE_MQH
+
 #include <Trade\Trade.mqh>
 #include <MQL5_Library\Trade\TradeClasses.mqh>
 #include <MQL5_Library\Trade\Interfaces\iTrade.mqh>
@@ -22,7 +25,7 @@ string TradeStatusName(TradeStatus value)
   {
    switch(value)
      {
-      case Status_Open:      return "open";
+      case Status_Pending:   return "pending";
       case Status_Filled:    return "filled";
       case Status_Closed:    return "closed";
       case Status_Cancelled: return "cancelled";
@@ -38,17 +41,22 @@ string TradeDirectionName(TradeDirection value)
 //+------------------------------------------------------------------+
 //|                                                                  |
 //+------------------------------------------------------------------+
-class Trade
+class Trade : public iTrade
   {
 private:
-   CTrade            tradeManager;
+   CTrade           *tradeManager;
    TradeStatus       lastStatus;
+   ulong             lastDealID;
 
    void              Init();
-
-   void              AddExit();
-   void              AddEntry();
-   void              UpdateStatus();
+   void              ResetTracking();
+   void              SyncBroker();
+   void              SyncDeals();
+   bool              EntryExists(ulong dealTicket);
+   bool              ExitExists(ulong dealTicket);
+   bool              HasDealHistory();
+   void              FindPositionFromOrderHistory();
+   void              ResolvePositionFromDeal(ulong dealTicket);
    void              CalculatePNL();
 
    int               PriceDigits();
@@ -69,6 +77,7 @@ public:
    TradeStatus       status;
 
    ulong             ticketID;
+   ulong             positionID;
    double            totalVolume;
    double            averageEntry;
    double            averageExit;
@@ -85,25 +94,28 @@ public:
 
    bool              IsFilled() {return status == Status_Filled;}
    bool              IsCancelled() {return status == Status_Cancelled;}
-   bool              IsOpened() {return status == Status_Open;}
+   bool              IsPending() {return status == Status_Pending;}
+   bool              IsOpened() {return IsPending();}
    bool              IsClosed() {return status == Status_Closed;}
    bool              IsNone()   {return status == Status_None;}
 
    bool              IsFilledOS() {return status == Status_Filled && lastStatus != status;}
    bool              IsCancelledOS() {return status == Status_Cancelled && lastStatus != status;}
-   bool              IsOpenedOS() {return status == Status_Open && lastStatus != status;}
+   bool              IsPendingOS() {return status == Status_Pending && lastStatus != status;}
+   bool              IsOpenedOS() {return IsPendingOS();}
    bool              IsClosedOS() {return status == Status_Closed && lastStatus != status;}
    double            GetLastClosePNL(int offset);
-   long              LastRetcode() { return (long)tradeManager.ResultRetcode(); }
-   string            LastRetcodeDescription() { return tradeManager.ResultRetcodeDescription(); }
-
+   long              LastRetcode() { return (tradeManager == NULL) ? 0 : (long)tradeManager.ResultRetcode(); }
+   string            LastRetcodeDescription() { return (tradeManager == NULL) ? "" : tradeManager.ResultRetcodeDescription(); }
+   void              SetTradeManager(CTrade *_tradeManager) { tradeManager = _tradeManager; }
 
    bool              SetStopOrder(string _symbol, TradeDirection _direction, double _volume, double _entry, double _takeProfit=0.0, double _stopLoss = 0.0);
-   void              SetTakeProfitAbs(double absTakeProfit);
-   void              SetTakeProfitRel(double relTakeProfit);
-   void              SetStopLossAbs(double absStopLoss);
-   void              SetStopLossRel(double relStopLoss);
+   bool              SetTakeProfitAbs(double absTakeProfit);
+   bool              SetTakeProfitRel(double relTakeProfit);
+   bool              SetStopLossAbs(double absStopLoss);
+   bool              SetStopLossRel(double relStopLoss);
    bool              Close();
+   bool              Cancel();
    bool              ClosePartial(double _volume);
 
    static TradeDirection   OppositeDirection(TradeDirection dir)
@@ -125,8 +137,7 @@ public:
                      Trade(CTrade& _tradeManager)
      {
       Init();
-      status = Status_None;
-      tradeManager = _tradeManager;
+      tradeManager = GetPointer(_tradeManager);
      };
 
    //+------------------------------------------------------------------+
@@ -164,36 +175,15 @@ public:
    void              Update()
      {
       TradeStatus from = status;
-      UpdateStatus();
-
-      // Update Entries
-      if(IsFilledOS())
-         AddEntry();
-
-      // Update exits
-      if(IsClosedOS())
-         AddExit();
-
+      SyncBroker();
+      SyncDeals();
       CalculatePNL();
 
       if(status != from)
          LogStatusChange(from, status, status == Status_Closed ? "closed" : "status_changed");
 
-      // set old status to trigger one shots
-      lastStatus = status;
-     }
-
-   bool              Trade::Cancel()
-     {
-      if(!tradeManager.OrderDelete(ticketID))
-        {
-         LogOperationError("cancel_failed", "cancel");
-         return false;
-        }
-      TradeStatus from = status;
-      status = Status_Cancelled;
-      LogStatusChange(from, status, "cancelled");
-      return true;
+      // remember previous status so Is...OS() predicates are true for one Update after a transition
+      lastStatus = from;
      }
 
    bool              Draw()
@@ -209,11 +199,14 @@ public:
                return false;
            }
          // Create new (oneShot)
-         for(int i=0; i<ArraySize(entries); i++)
+         if(ArraySize(exits) > 0)
            {
-            Arrow a = new Arrow(StringFormat("Entry %s", (string)ticketID), entries[i].time, entries[i].price, exits[0].time, exits[0].price);
-            a.Create();
-            AddArray(arrowArray, a);
+            for(int i=0; i<ArraySize(entries); i++)
+              {
+               Arrow a = new Arrow(StringFormat("Entry %s", (string)ticketID), entries[i].time, entries[i].price, exits[0].time, exits[0].price);
+               a.Create();
+               AddArray(arrowArray, a);
+              }
            }
          return true;
         }
@@ -227,7 +220,6 @@ public:
                if(!arrowArray[i].Delete())
                   return false;
                RemoveFromArray(arrowArray, i);
-
               }
            }
          // Create new
@@ -235,8 +227,8 @@ public:
            {
             if(IsFilled())
               {
-               double currentPrice = SymbolInfoDouble(_Symbol, SYMBOL_ASK);
-               Arrow a = new Arrow(StringFormat("Entry %s", (string)ticketID), entries[i].time, entries[i].price, TimeCurrent(),currentPrice);
+               double currentPrice = SymbolInfoDouble(symbol, SYMBOL_ASK);
+               Arrow a = new Arrow(StringFormat("Entry %s", (string)ticketID), entries[i].time, entries[i].price, TimeCurrent(), currentPrice);
                a.Create();
                AddArray(arrowArray, a);
               }
@@ -252,159 +244,163 @@ public:
 //+------------------------------------------------------------------+
 bool              Trade::SetLimit(double _volume, double _entry)
   {
-   if(IsLong())
+   if(tradeManager == NULL)
      {
-      if(tradeManager.BuyLimit(_volume, _entry, symbol, stopLoss, takeProfit, ORDER_TIME_GTC,0))
-        {
-         ticketID = tradeManager.ResultOrder();
-         double tradeVolume =  tradeManager.RequestVolume();
-         double tradeEntry = tradeManager.RequestPrice();
-         averageEntry = (averageEntry * totalVolume + tradeVolume * tradeEntry) / (totalVolume + tradeVolume);
-         totalVolume = totalVolume + tradeVolume;
-         TradeStatus from = status;
-         status = Status_Open;
-         LogStatusChange(from, status, "order_placed", "limit");
-        }
-      else
-        {
-         LogOperationError("order_failed", "buy_limit", "limit", _volume, _entry);
-         return false;
-        }
+      LogOperationError("order_failed", "limit", "limit", _volume, _entry);
+      return false;
      }
+   ResetTracking();
+   bool ok = false;
+   bool isLong = IsLong();
+   if(isLong)
+      ok = tradeManager.BuyLimit(_volume, _entry, symbol, stopLoss, takeProfit, ORDER_TIME_GTC, 0);
    else
+      ok = tradeManager.SellLimit(_volume, _entry, symbol, stopLoss, takeProfit, ORDER_TIME_GTC, 0);
+
+   if(ok)
      {
-      if(tradeManager.SellLimit(_volume, _entry, symbol, stopLoss, takeProfit, ORDER_TIME_GTC, 0))
-        {
-         ticketID = tradeManager.ResultOrder();
-         double tradeVolume =  tradeManager.RequestVolume();
-         double tradeEntry = tradeManager.RequestPrice();
-         averageEntry = (averageEntry * totalVolume + tradeVolume * tradeEntry) / (totalVolume + tradeVolume);
-         totalVolume = totalVolume + tradeVolume;
-         TradeStatus from = status;
-         status = Status_Open;
-         LogStatusChange(from, status, "order_placed", "limit");
-        }
-      else
-        {
-         LogOperationError("order_failed", "sell_limit", "limit", _volume, _entry);
-         return false;
-        }
+      ticketID = tradeManager.ResultOrder();
+      lastDealID = tradeManager.ResultDeal();
+      averageEntry = _entry;
+      totalVolume = 0.0;
+      status = Status_Pending;
+      LogStatusChange(Status_None, status, "order_placed", "limit");
+      return true;
      }
-   return true;
+   LogOperationError("order_failed", isLong ? "buy_limit" : "sell_limit", "limit", _volume, _entry);
+   return false;
   }
 //+------------------------------------------------------------------+
 //|                                                                  |
 //+------------------------------------------------------------------+
 bool Trade::SetMarket(double _volume)
   {
-   if(IsLong())
+   if(tradeManager == NULL)
      {
-      if(tradeManager.Buy(_volume, symbol, 0.0, stopLoss, takeProfit))
-        {
-         ticketID = tradeManager.ResultOrder();
-         double tradeVolume =  tradeManager.RequestVolume();
-         double tradeEntry = tradeManager.RequestPrice();
-         averageEntry = (averageEntry * totalVolume + tradeVolume * tradeEntry) / (totalVolume + tradeVolume);
-         totalVolume = totalVolume + tradeVolume;
-         TradeStatus from = status;
-         status = Status_Filled;
-         LogStatusChange(from, status, "market_filled", "market");
-        }
-      else
-        {
-         LogOperationError("order_failed", "buy", "market", _volume);
-         return false;
-        }
+      LogOperationError("order_failed", "market", "market", _volume);
+      return false;
      }
+   ResetTracking();
+   bool ok = false;
+   bool isLong = IsLong();
+   if(isLong)
+      ok = tradeManager.Buy(_volume, symbol, 0.0, stopLoss, takeProfit);
    else
+      ok = tradeManager.Sell(_volume, symbol, 0.0, stopLoss, takeProfit);
+
+   if(ok)
      {
-      if(tradeManager.Sell(_volume, symbol, 0.0, stopLoss, takeProfit))
+      ticketID = tradeManager.ResultOrder();
+      lastDealID = tradeManager.ResultDeal();
+      ResolvePositionFromDeal(lastDealID);
+      double dealVol = tradeManager.ResultVolume();
+      double dealPrice = tradeManager.ResultPrice();
+      if(dealVol > 0.0)
         {
-         ticketID = tradeManager.ResultOrder();
-         double tradeVolume =  tradeManager.RequestVolume();
-         double tradeEntry = tradeManager.RequestPrice();
-         averageEntry = (averageEntry * totalVolume + tradeVolume * tradeEntry) / (totalVolume + tradeVolume);
-         totalVolume = totalVolume + tradeVolume;
-         TradeStatus from = status;
-         status = Status_Filled;
-         LogStatusChange(from, status, "market_filled", "market");
+         totalVolume = dealVol;
+         averageEntry = dealPrice;
         }
-      else
+      if(positionID != 0 && PositionSelectByTicket(positionID))
         {
-         LogOperationError("order_failed", "sell", "market", _volume);
-         return false;
+         totalVolume = PositionGetDouble(POSITION_VOLUME);
+         averageEntry = PositionGetDouble(POSITION_PRICE_OPEN);
         }
+      status = Status_Filled;
+      LogStatusChange(Status_None, status, "market_filled", "market");
+      SyncDeals();
+      CalculatePNL();
+      return true;
      }
-   return true;
+   LogOperationError("order_failed", isLong ? "buy" : "sell", "market", _volume);
+   return false;
   }
 //+------------------------------------------------------------------+
 //|                                                                  |
 //+------------------------------------------------------------------+
 bool              Trade::SetStopOrder(string _symbol, TradeDirection _direction, double _volume, double _entry, double _takeProfit=0.0, double _stopLoss = 0.0)
   {
+   if(tradeManager == NULL)
+     {
+      LogOperationError("order_failed", "stop", "stop", _volume, _entry);
+      return false;
+     }
    symbol = _symbol;
    direction = _direction;
    double entry = _entry;
    double volume = NormalizeDouble(_volume, 2);
    stopLoss = _stopLoss;
    takeProfit = _takeProfit;
-   if(IsLong())
-     {
-      if(tradeManager.BuyStop(volume, entry, symbol, stopLoss, takeProfit, ORDER_TIME_GTC,0))
-        {
-         ticketID = tradeManager.ResultOrder();
-         double tradeVolume =  tradeManager.RequestVolume();
-         double tradeEntry = tradeManager.RequestPrice();
-         averageEntry = (averageEntry * totalVolume + tradeVolume * tradeEntry) / (totalVolume + tradeVolume);
-         totalVolume = totalVolume + tradeVolume;
-         TradeStatus from = status;
-         status = Status_Open;
-         LogStatusChange(from, status, "order_placed", "stop");
-        }
-      else
-         if(SetMarket(volume))
-            return true;
-         else
-            return false;
-     }
+   ResetTracking();
+
+   bool ok = false;
+   bool isLong = IsLong();
+   if(isLong)
+      ok = tradeManager.BuyStop(volume, entry, symbol, stopLoss, takeProfit, ORDER_TIME_GTC, 0);
    else
+      ok = tradeManager.SellStop(volume, entry, symbol, stopLoss, takeProfit, ORDER_TIME_GTC, 0);
+
+   if(ok)
      {
-      if(tradeManager.SellStop(volume, entry, symbol, stopLoss, takeProfit, ORDER_TIME_GTC, 0))
-        {
-         ticketID = tradeManager.ResultOrder();
-         double tradeVolume =  tradeManager.RequestVolume();
-         double tradeEntry = tradeManager.RequestPrice();
-         averageEntry = (averageEntry * totalVolume + tradeVolume * tradeEntry) / (totalVolume + tradeVolume);
-         totalVolume = totalVolume + tradeVolume;
-         TradeStatus from = status;
-         status = Status_Open;
-         LogStatusChange(from, status, "order_placed", "stop");
-        }
-      else
-         if(SetMarket(volume))
-            return true;
-         else
-            return false;
+      ticketID = tradeManager.ResultOrder();
+      lastDealID = tradeManager.ResultDeal();
+      averageEntry = entry;
+      totalVolume = 0.0;
+      status = Status_Pending;
+      LogStatusChange(Status_None, status, "order_placed", "stop");
+      return true;
      }
-   return true;
+
+   LogOperationError("order_failed", isLong ? "buy_stop" : "sell_stop", "stop", volume, entry);
+   return false;
   }
 //+------------------------------------------------------------------+
 
 //+------------------------------------------------------------------+
+bool Trade::Cancel()
+  {
+   if(!IsPending())
+     {
+      LogOperationError("cancel_failed", "cancel");
+      return false;
+     }
+   if(tradeManager == NULL || !tradeManager.OrderDelete(ticketID))
+     {
+      LogOperationError("cancel_failed", "cancel");
+      return false;
+     }
+   TradeStatus from = status;
+   status = Status_Cancelled;
+   LogStatusChange(from, status, "cancelled");
+   return true;
+  }
+
+//+------------------------------------------------------------------+
+//|                                                                  |
+//+------------------------------------------------------------------+
+// TODO: automatic retry of a failed close is intentionally not implemented in v1;
+// caller re-invokes Close() after checking the returned false.
 bool Trade::Close()
   {
-   if(tradeManager.PositionClose(ticketID))
-     {
-      TradeStatus from = status;
-      status=Status_Closed;
-      CalculatePNL();
-      LogStatusChange(from, status, "closed");
-     }
-   else
+   if(IsPending())
+      return Cancel();
+   if(!IsFilled())
      {
       LogOperationError("close_failed", "close", "", totalVolume, averageEntry);
       return false;
      }
+
+   ulong closeTicket = (positionID != 0) ? positionID : ticketID;
+   TradeStatus from = status;
+   if(tradeManager == NULL || !tradeManager.PositionClose(closeTicket))
+     {
+      LogOperationError("close_failed", "close", "", totalVolume, averageEntry);
+      return false;
+     }
+
+   status = Status_Closed;
+   SyncDeals();
+   CalculatePNL();
+   LogStatusChange(from, status, "closed");
    return true;
   }
 
@@ -413,17 +409,33 @@ bool Trade::Close()
 //+------------------------------------------------------------------+
 bool Trade::ClosePartial(double _volume)
   {
-   if(tradeManager.PositionClosePartial(ticketID, _volume))
-     {
-      AddExit();
-      CalculatePNL();
-      LogPartialClosed(_volume);
-     }
-   else
+   if(!IsFilled())
      {
       LogOperationError("close_failed", "close_partial", "", _volume);
       return false;
      }
+   if(_volume <= 0.0)
+     {
+      LogOperationError("close_failed", "close_partial", "", _volume);
+      return false;
+     }
+   if(_volume >= totalVolume)
+      return Close();
+
+   ulong closeTicket = (positionID != 0) ? positionID : ticketID;
+   TradeStatus from = status;
+   if(tradeManager == NULL || !tradeManager.PositionClosePartial(closeTicket, _volume))
+     {
+      LogOperationError("close_failed", "close_partial", "", _volume);
+      return false;
+     }
+
+   SyncBroker();
+   SyncDeals();
+   CalculatePNL();
+   if(status != from)
+      LogStatusChange(from, status, status == Status_Closed ? "closed" : "status_changed");
+   LogPartialClosed(_volume);
    return true;
   }
 //+------------------------------------------------------------------+
@@ -432,66 +444,180 @@ bool Trade::ClosePartial(double _volume)
 //+------------------------------------------------------------------+
 //|                                                                  |
 //+------------------------------------------------------------------+
-void              Trade::AddExit()
+bool Trade::EntryExists(ulong dealTicket)
   {
-// get deals
-   HistorySelectByPosition(ticketID);
-// get information on latest deal
-   ulong ticket = HistoryDealGetTicket(HistoryDealsTotal()-1);
-   long dealType = HistoryDealGetInteger(ticket, DEAL_TYPE);
-   long dealEntry = HistoryDealGetInteger(ticket, DEAL_ENTRY);
-   if((dealType == DEAL_TYPE_BUY || dealType == DEAL_TYPE_SELL) &&
-      (dealEntry == DEAL_ENTRY_OUT))
-     {
-      Exit e(ticket);
-      AddArray(exits, e);
-      totalVolume -= e.volume;
-      LogExitAdded(e.ticket, e.volume, e.price, e.profit, e.time);
-      //break;
-     }
-   else
-     {
-      LogEvent ev = Logger.Error("Trade", "exit_not_found");
-      ev.Int("ticket", (long)ticketID);
-      ev.Int("deal", (long)ticket);
-      ev.Str("reason", "exit not found");
-      ev.Emit();
-     }
-//}
+   for(int i = 0; i < ArraySize(entries); i++)
+      if(entries[i].ticket == dealTicket)
+         return true;
+   return false;
   }
-//+------------------------------------------------------------------+
-//|                                                                  |
-//+------------------------------------------------------------------+
-void              Trade::AddEntry()
+
+bool Trade::ExitExists(ulong dealTicket)
   {
-// get deals
-   HistorySelectByPosition(ticketID);
-// get information on first deal
-   ulong ticket = HistoryDealGetTicket(0);
-   long dealType = HistoryDealGetInteger(ticket, DEAL_TYPE);
-   long dealEntry = HistoryDealGetInteger(ticket, DEAL_ENTRY);
-   if((dealType == DEAL_TYPE_BUY || dealType == DEAL_TYPE_SELL) &&
-      (dealEntry == DEAL_ENTRY_IN))
+   for(int i = 0; i < ArraySize(exits); i++)
+      if(exits[i].ticket == dealTicket)
+         return true;
+   return false;
+  }
+
+void Trade::ResolvePositionFromDeal(ulong dealTicket)
+  {
+   if(dealTicket == 0 || positionID != 0)
+      return;
+   HistorySelect(0, TimeCurrent());
+   if(HistoryDealSelect(dealTicket))
      {
-      double volume = HistoryDealGetDouble(ticket,DEAL_VOLUME);
-      double entry = HistoryDealGetDouble(ticket,DEAL_PRICE);
-      datetime time = (datetime) HistoryDealGetInteger(ticket, DEAL_TIME);
-      Entry e(volume, entry, time);
-      AddArray(entries, e);
-      LogEntryAdded(volume, entry, time);
+      long pid = HistoryDealGetInteger(dealTicket, DEAL_POSITION_ID);
+      if(pid > 0)
+         positionID = (ulong)pid;
      }
   }
 
-//+------------------------------------------------------------------+
-//|                                                                  |
-//+------------------------------------------------------------------+
-void              Trade::UpdateStatus()
+void Trade::FindPositionFromOrderHistory()
   {
-// status cancelled and opened are set on entry/cancel
-   if(PositionSelectByTicket(ticketID))
-      status = Status_Filled;
-   if(IsFilled() && ! PositionSelectByTicket(ticketID))
+   if(positionID != 0 || ticketID == 0)
+      return;
+   HistorySelect(0, TimeCurrent());
+   int total = HistoryDealsTotal();
+   for(int i = total - 1; i >= 0; i--)
+     {
+      ulong dealTicket = HistoryDealGetTicket(i);
+      if(dealTicket == 0)
+         continue;
+      if((ulong)HistoryDealGetInteger(dealTicket, DEAL_ORDER) == ticketID)
+        {
+         long pid = HistoryDealGetInteger(dealTicket, DEAL_POSITION_ID);
+         if(pid > 0)
+           {
+            positionID = (ulong)pid;
+            return;
+           }
+        }
+     }
+  }
+
+bool Trade::HasDealHistory()
+  {
+   if(ticketID == 0 && positionID == 0)
+      return false;
+   if(positionID != 0)
+     {
+      HistorySelectByPosition((long)positionID);
+      if(HistoryDealsTotal() > 0)
+         return true;
+     }
+   HistorySelect(0, TimeCurrent());
+   int total = HistoryDealsTotal();
+   for(int i = 0; i < total; i++)
+     {
+      ulong dealTicket = HistoryDealGetTicket(i);
+      if(dealTicket == 0)
+         continue;
+      if((ulong)HistoryDealGetInteger(dealTicket, DEAL_ORDER) == ticketID)
+         return true;
+     }
+   return false;
+  }
+
+void Trade::SyncBroker()
+  {
+   if(ticketID == 0)
+      return;
+
+   bool orderExists = OrderSelect(ticketID);
+   bool posExists = false;
+   if(positionID != 0)
+      posExists = PositionSelectByTicket(positionID);
+   if(!posExists && ticketID != 0)
+      posExists = PositionSelectByTicket(ticketID);
+
+   if(posExists)
+     {
+      if(positionID == 0)
+        {
+         long pid = PositionGetInteger(POSITION_IDENTIFIER);
+         if(pid > 0)
+            positionID = (ulong)pid;
+         else
+            FindPositionFromOrderHistory();
+         if(positionID == 0)
+            positionID = ticketID;
+        }
+      ulong sel = (positionID != 0) ? positionID : ticketID;
+      if(PositionSelectByTicket(sel))
+        {
+         status = Status_Filled;
+         totalVolume = PositionGetDouble(POSITION_VOLUME);
+         averageEntry = PositionGetDouble(POSITION_PRICE_OPEN);
+         takeProfit = PositionGetDouble(POSITION_TP);
+         stopLoss = PositionGetDouble(POSITION_SL);
+        }
+      return;
+     }
+
+   if(orderExists)
+     {
+      if(OrderSelect(ticketID))
+        {
+         status = Status_Pending;
+         totalVolume = 0.0;
+         averageEntry = OrderGetDouble(ORDER_PRICE_OPEN);
+         takeProfit = OrderGetDouble(ORDER_TP);
+         stopLoss = OrderGetDouble(ORDER_SL);
+        }
+      return;
+     }
+
+   // Neither an active order nor an open position exists.
+   if(status == Status_Pending)
+     {
+      if(positionID != 0 || HasDealHistory())
+         status = Status_Closed;
+      else
+         status = Status_Cancelled;
+     }
+   else if(status == Status_Filled)
+     {
       status = Status_Closed;
+     }
+  }
+
+void Trade::SyncDeals()
+  {
+   if(ticketID == 0 && positionID == 0)
+      return;
+   long pid = (positionID != 0) ? (long)positionID : (long)ticketID;
+   HistorySelectByPosition(pid);
+   int total = HistoryDealsTotal();
+   for(int i = 0; i < total; i++)
+     {
+      ulong dealTicket = HistoryDealGetTicket(i);
+      if(dealTicket == 0)
+         continue;
+      long dealType = HistoryDealGetInteger(dealTicket, DEAL_TYPE);
+      long dealEntry = HistoryDealGetInteger(dealTicket, DEAL_ENTRY);
+      if(dealType != DEAL_TYPE_BUY && dealType != DEAL_TYPE_SELL)
+         continue;
+
+      if(dealEntry == DEAL_ENTRY_IN)
+        {
+         if(!EntryExists(dealTicket))
+           {
+            Entry e(dealTicket);
+            AddArray(entries, e);
+            LogEntryAdded(e.volume, e.price, e.time);
+           }
+        }
+      else if(dealEntry == DEAL_ENTRY_OUT || dealEntry == DEAL_ENTRY_OUT_BY)
+        {
+         if(!ExitExists(dealTicket))
+           {
+            Exit x(dealTicket);
+            AddArray(exits, x);
+            LogExitAdded(x.ticket, x.volume, x.price, x.NetProfit(), x.time);
+           }
+        }
+     }
   }
 
 //+------------------------------------------------------------------+
@@ -499,19 +625,59 @@ void              Trade::UpdateStatus()
 //+------------------------------------------------------------------+
 void              Trade::CalculatePNL()
   {
-// unrealized profit
-   if(PositionSelectByTicket(ticketID))
-      unrealizedPNL = PositionGetDouble(POSITION_PROFIT);
-   else
-      unrealizedPNL = 0.0;
-
-// realized profit
-   realizedPNL = 0.0;
-   for(int i=0;i<ArraySize(exits);i++)
+   double entryVolume = 0.0;
+   double entryCost = 0.0;
+   for(int i = 0; i < ArraySize(entries); i++)
      {
-      realizedPNL = realizedPNL + exits[i].profit;
+      entryVolume += entries[i].volume;
+      entryCost += entries[i].NetCost();
      }
-   totalPNL = unrealizedPNL + realizedPNL;
+
+   double exitVolume = 0.0;
+   double exitValue = 0.0;
+   double exitNet = 0.0;
+   for(int i = 0; i < ArraySize(exits); i++)
+     {
+      exitVolume += exits[i].volume;
+      exitValue += exits[i].price * exits[i].volume;
+      exitNet += exits[i].NetProfit();
+     }
+   averageExit = (exitVolume > 0.0) ? exitValue / exitVolume : 0.0;
+
+   bool posSelected = false;
+   if(positionID != 0)
+      posSelected = PositionSelectByTicket(positionID);
+   if(!posSelected && status == Status_Filled && ticketID != 0)
+      posSelected = PositionSelectByTicket(ticketID);
+
+   double openVolume = 0.0;
+   double openProfit = 0.0;
+   double openSwap = 0.0;
+   if(posSelected)
+     {
+      openVolume = PositionGetDouble(POSITION_VOLUME);
+      openProfit = PositionGetDouble(POSITION_PROFIT);
+      openSwap = PositionGetDouble(POSITION_SWAP);
+     }
+
+   if(posSelected)
+     {
+      double closedRatio = 0.0;
+      if(entryVolume > 0.0)
+         closedRatio = (entryVolume - openVolume) / entryVolume;
+      if(closedRatio < 0.0)
+         closedRatio = 0.0;
+      if(closedRatio > 1.0)
+         closedRatio = 1.0;
+      realizedPNL = exitNet + entryCost * closedRatio;
+      unrealizedPNL = openProfit + openSwap + entryCost * (1.0 - closedRatio);
+     }
+   else
+     {
+      realizedPNL = exitNet + entryCost;
+      unrealizedPNL = 0.0;
+     }
+   totalPNL = realizedPNL + unrealizedPNL;
   }
 
 //+------------------------------------------------------------------+
@@ -521,108 +687,104 @@ void              Trade::CalculatePNL()
 //+------------------------------------------------------------------+
 //|                                                                  |
 //+------------------------------------------------------------------+
-void Trade::SetTakeProfitAbs(double absTakeProfit)
+bool Trade::SetTakeProfitAbs(double absTakeProfit)
   {
    if(absTakeProfit == takeProfit)
-      return;
+      return true;
    double oldValue = takeProfit;
-   takeProfit = absTakeProfit;
    bool ok = false;
    if(IsFilled())
-      ok = tradeManager.PositionModify(ticketID, stopLoss, takeProfit);
+     {
+      if(tradeManager == NULL)
+         ok = false;
+      else
+         ok = tradeManager.PositionModify((positionID != 0) ? positionID : ticketID, stopLoss, absTakeProfit);
+     }
+   else if(IsPending())
+     {
+      if(tradeManager == NULL)
+         ok = false;
+      else
+         ok = tradeManager.OrderModify(ticketID, averageEntry, stopLoss, absTakeProfit, ORDER_TIME_GTC, 0);
+     }
    else
-      ok = tradeManager.OrderModify(ticketID, averageEntry, stopLoss, takeProfit, ORDER_TIME_GTC, 0);
+     {
+      LogOperationError("modify_failed", "modify_tp", "", 0.0, absTakeProfit);
+      return false;
+     }
    if(!ok)
      {
-      LogOperationError("modify_failed", IsFilled() ? "modify_position" : "modify_order", "", 0.0, takeProfit);
-      return;
+      LogOperationError("modify_failed", IsFilled() ? "modify_position" : "modify_order", "", 0.0, absTakeProfit);
+      return false;
      }
+   takeProfit = absTakeProfit;
    LogEvent ev = Logger.Info("Trade", "tp_changed");
    ev.Int("ticket", (long)ticketID);
    ev.Price("old", oldValue, PriceDigits(), true);
    ev.Price("new", takeProfit, PriceDigits(), true);
    ev.Emit();
+   return true;
   }
 
 //+------------------------------------------------------------------+
 //|                                                                  |
 //+------------------------------------------------------------------+
-void Trade::SetTakeProfitRel(double relTakeProfit)
+bool Trade::SetTakeProfitRel(double relTakeProfit)
   {
    double newTakeProfit = direction == DirectionLong ? averageEntry + relTakeProfit : averageEntry - relTakeProfit;
-   if(newTakeProfit == takeProfit)
-      return;
-   double oldValue = takeProfit;
-   takeProfit = newTakeProfit;
-   bool ok = false;
-   if(IsFilled())
-      ok = tradeManager.PositionModify(ticketID, stopLoss, takeProfit);
-   else
-      ok = tradeManager.OrderModify(ticketID, averageEntry, stopLoss, takeProfit, ORDER_TIME_GTC, 0);
-   if(!ok)
-     {
-      LogOperationError("modify_failed", IsFilled() ? "modify_position" : "modify_order", "", 0.0, takeProfit);
-      return;
-     }
-   LogEvent ev = Logger.Info("Trade", "tp_changed");
-   ev.Int("ticket", (long)ticketID);
-   ev.Price("old", oldValue, PriceDigits(), true);
-   ev.Price("new", takeProfit, PriceDigits(), true);
-   ev.Emit();
+   return SetTakeProfitAbs(newTakeProfit);
   }
 
 //+------------------------------------------------------------------+
 //|                                                                  |
 //+------------------------------------------------------------------+
-void Trade::SetStopLossAbs(double absStopLoss)
+bool Trade::SetStopLossAbs(double absStopLoss)
   {
    if(absStopLoss == stopLoss)
-      return;
+      return true;
    double oldValue = stopLoss;
-   stopLoss = absStopLoss;
    bool ok = false;
    if(IsFilled())
-      ok = tradeManager.PositionModify(ticketID, stopLoss, takeProfit);
+     {
+      if(tradeManager == NULL)
+         ok = false;
+      else
+         ok = tradeManager.PositionModify((positionID != 0) ? positionID : ticketID, absStopLoss, takeProfit);
+     }
+   else if(IsPending())
+     {
+      if(tradeManager == NULL)
+         ok = false;
+      else
+         ok = tradeManager.OrderModify(ticketID, averageEntry, absStopLoss, takeProfit, ORDER_TIME_GTC, 0);
+     }
    else
-      ok = tradeManager.OrderModify(ticketID, averageEntry, stopLoss, takeProfit, ORDER_TIME_GTC, 0);
+     {
+      LogOperationError("modify_failed", "modify_sl", "", 0.0, absStopLoss);
+      return false;
+     }
    if(!ok)
      {
-      LogOperationError("modify_failed", IsFilled() ? "modify_position" : "modify_order", "", 0.0, stopLoss);
-      return;
+      LogOperationError("modify_failed", IsFilled() ? "modify_position" : "modify_order", "", 0.0, absStopLoss);
+      return false;
      }
+   stopLoss = absStopLoss;
    LogEvent ev = Logger.Info("Trade", "sl_changed");
    ev.Int("ticket", (long)ticketID);
    ev.Price("old", oldValue, PriceDigits(), true);
    ev.Price("new", stopLoss, PriceDigits(), true);
    ev.Emit();
+   return true;
   }
 
 //+------------------------------------------------------------------+
 //|                                                                  |
 //+------------------------------------------------------------------+
-void Trade::SetStopLossRel(double relStopLoss)
+bool Trade::SetStopLossRel(double relStopLoss)
   {
    double newStopLoss;
    direction == DirectionLong ? newStopLoss = averageEntry - relStopLoss : newStopLoss = averageEntry + relStopLoss;
-   if(newStopLoss == stopLoss)
-      return;
-   double oldValue = stopLoss;
-   stopLoss = newStopLoss;
-   bool ok = false;
-   if(IsFilled())
-      ok = tradeManager.PositionModify(ticketID, stopLoss, takeProfit);
-   else
-      ok = tradeManager.OrderModify(ticketID, averageEntry, stopLoss, takeProfit, ORDER_TIME_GTC, 0);
-   if(!ok)
-     {
-      LogOperationError("modify_failed", IsFilled() ? "modify_position" : "modify_order", "", 0.0, stopLoss);
-      return;
-     }
-   LogEvent ev = Logger.Info("Trade", "sl_changed");
-   ev.Int("ticket", (long)ticketID);
-   ev.Price("old", oldValue, PriceDigits(), true);
-   ev.Price("new", stopLoss, PriceDigits(), true);
-   ev.Emit();
+   return SetStopLossAbs(newStopLoss);
   }
 
 
@@ -667,7 +829,7 @@ void Trade::LogStatusChange(TradeStatus from, TradeStatus to, string eventName, 
             exitPrice = histPrice;
          realized = histRealized;
         }
-      if(exitPrice == 0.0)
+      if(exitPrice == 0.0 && tradeManager != NULL)
          exitPrice = tradeManager.ResultPrice();
       ev.Price("exit_price", exitPrice, PriceDigits());
       ev.Num("realized_pnl", realized, 2);
@@ -681,7 +843,8 @@ bool Trade::GetClosedOutcome(double &exitPrice, double &realized)
    exitPrice = 0.0;
    realized = 0.0;
    bool found = false;
-   HistorySelectByPosition(ticketID);
+   long pid = (positionID != 0) ? (long)positionID : (long)ticketID;
+   HistorySelectByPosition(pid);
    int total = HistoryDealsTotal();
    for(int i = 0; i < total; i++)
      {
@@ -690,11 +853,20 @@ bool Trade::GetClosedOutcome(double &exitPrice, double &realized)
          continue;
       long dealType = HistoryDealGetInteger(dealTicket, DEAL_TYPE);
       long dealEntry = HistoryDealGetInteger(dealTicket, DEAL_ENTRY);
-      if((dealType == DEAL_TYPE_BUY || dealType == DEAL_TYPE_SELL) && dealEntry == DEAL_ENTRY_OUT)
+      if(dealType != DEAL_TYPE_BUY && dealType != DEAL_TYPE_SELL)
+         continue;
+      double dProfit = HistoryDealGetDouble(dealTicket, DEAL_PROFIT);
+      double dComm = HistoryDealGetDouble(dealTicket, DEAL_COMMISSION);
+      double dSwap = HistoryDealGetDouble(dealTicket, DEAL_SWAP);
+      if(dealEntry == DEAL_ENTRY_OUT || dealEntry == DEAL_ENTRY_OUT_BY)
         {
          exitPrice = HistoryDealGetDouble(dealTicket, DEAL_PRICE);
-         realized += HistoryDealGetDouble(dealTicket, DEAL_PROFIT);
+         realized += dProfit + dComm + dSwap;
          found = true;
+        }
+      else if(dealEntry == DEAL_ENTRY_IN)
+        {
+         realized += dComm + dSwap;
         }
      }
    return found;
@@ -710,8 +882,11 @@ void Trade::LogOperationError(string eventName, string op, string orderType, dou
    ev.Str("order_type", orderType);
    ev.Num("volume", volume, 2);
    ev.Price("price", price, PriceDigits());
-   ev.Int("retcode", (long)tradeManager.ResultRetcode());
-   ev.Str("retcode_desc", tradeManager.ResultRetcodeDescription());
+   if(tradeManager != NULL)
+     {
+      ev.Int("retcode", (long)tradeManager.ResultRetcode());
+      ev.Str("retcode_desc", tradeManager.ResultRetcodeDescription());
+     }
    ev.Emit();
   }
 
@@ -753,19 +928,42 @@ void Trade::LogExitAdded(ulong dealTicket, double volume, double price, double p
 //+------------------------------------------------------------------+
 void Trade::Init(void)
   {
+   tradeManager = NULL;
    lastStatus = Status_None;
+   lastDealID = 0;
    symbol = "";
    direction = DirectionLong;
    status = Status_None;
 
    ticketID = 0;
+   positionID = 0;
    totalVolume = 0.0;
    averageEntry = 0.0;
+   averageExit = 0.0;
    takeProfit = 0.0;
    stopLoss = 0.0;
    realizedPNL = 0.0;
    unrealizedPNL = 0.0;
    totalPNL = 0.0;
+   ArrayResize(entries, 0);
+   ArrayResize(exits, 0);
+  }
+
+void Trade::ResetTracking()
+  {
+   lastDealID = 0;
+   ticketID = 0;
+   positionID = 0;
+   totalVolume = 0.0;
+   averageEntry = 0.0;
+   averageExit = 0.0;
+   realizedPNL = 0.0;
+   unrealizedPNL = 0.0;
+   totalPNL = 0.0;
+   status = Status_None;
+   lastStatus = Status_None;
+   ArrayResize(entries, 0);
+   ArrayResize(exits, 0);
   }
 
 //+------------------------------------------------------------------+
@@ -773,9 +971,14 @@ void Trade::Init(void)
 //+------------------------------------------------------------------+
 double Trade::GetLastClosePNL(int offset = 0)
   {
-   if(ArraySize(exits) <= 0)
+   int count = ArraySize(exits);
+   if(count <= 0)
       return 0.0;
-   double _profit = exits[ArraySize(exits) - offset - 1].profit;
-   return _profit;
+   int index = count - 1 - offset;
+   if(index < 0 || index >= count)
+      return 0.0;
+   return exits[index].NetProfit();
   }
 //+------------------------------------------------------------------+
+
+#endif

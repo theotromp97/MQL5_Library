@@ -13,7 +13,7 @@ string BasketHedgeStatusName(BasketHedgeTradeStatus value)
   {
    switch(value)
      {
-      case BHT_Status_Open:              return "open";
+      case BHT_Status_Pending:              return "pending";
       case BHT_Status_PartialFilled:     return "partial_filled";
       case BHT_Status_Hedging:           return "hedging";
       case BHT_Status_Filled:            return "filled";
@@ -110,9 +110,9 @@ void BasketHedgeTrade::UpdateStatus()
      {
       case BHT_Status_None:
          if(basket.IsOpened())
-            TransitionToState(BHT_Status_Open);
+            TransitionToState(BHT_Status_Pending);
          break;
-      case BHT_Status_Open:
+      case BHT_Status_Pending:
          if(basket.IsPartialFilled() || basket.IsFilled())
             TransitionToState(BHT_Status_Hedging);
          break;
