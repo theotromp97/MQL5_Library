@@ -163,7 +163,7 @@ public:
       int positionDiffY = _y - y;
       x = _x;
       y = _y;
-      
+
       rectHeader.Move(positionDiffX, positionDiffY);
       lblTitle.Move(positionDiffX, positionDiffY);
       btnCollapse.Move(positionDiffX, positionDiffY);
@@ -173,7 +173,7 @@ public:
          iGuiObject *child = (iGuiObject *)childArray.Get(i);
          if(child != NULL)
            {
-           child.Move(positionDiffX, positionDiffY);
+            child.Move(positionDiffX, positionDiffY);
            }
         }
 
@@ -278,6 +278,11 @@ public:
            }
         }
       return BTN_RetVal_None;
+     }
+
+   bool              SetPosition(double _y)
+     {
+      return false;
      }
 
    bool              SetAbsolutePositionToRelative(int _x, int _y, iGuiObject *child)
