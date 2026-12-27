@@ -4,8 +4,29 @@
 //|                                             https://www.mql5.com |
 //+------------------------------------------------------------------+
 #include <MQL5_Library\BasketHedgeTrade\BasketHedgeTradeClasses.mqh>
+#include <MQL5_Library\Logging\Logger.mqh>
 
-
+//+------------------------------------------------------------------+
+//| Logging helpers (existing stub body only)                        |
+//+------------------------------------------------------------------+
+string BasketHedgeStatusName(BasketHedgeTradeStatus value)
+  {
+   switch(value)
+     {
+      case BHT_Status_Open:              return "open";
+      case BHT_Status_PartialFilled:     return "partial_filled";
+      case BHT_Status_Hedging:           return "hedging";
+      case BHT_Status_Filled:            return "filled";
+      case BHT_Status_Hedged:            return "hedged";
+      case BHT_Status_Trimming:          return "trimming";
+      case BHT_Status_Cancelling:        return "cancelling";
+      case BHT_Status_CancellingAfterTP: return "cancelling_after_tp";
+      case BHT_Status_Cancelled:         return "cancelled";
+      case BHT_Status_Closing:           return "closing";
+      case BHT_Status_Closed:            return "closed";
+     }
+   return "none";
+  }
 
 //+------------------------------------------------------------------+
 //|                                                                  |
@@ -65,9 +86,20 @@ public:
 //+------------------------------------------------------------------+
 void BasketHedgeTrade::TransitionToState(BasketHedgeTradeStatus newStatus)
   {
+   BasketHedgeTradeStatus from = status;
    _onStateEntry = true;
    lastStatus = status;
    status = newStatus;
+   if(from != newStatus)
+     {
+      bool closing = (newStatus == BHT_Status_Closed);
+      LogEvent ev = Logger.Info("BasketHedgeTrade", closing ? "closed" : "status_changed");
+      if(closing)
+         ev.Rollup(true);
+      ev.Str("from", BasketHedgeStatusName(from));
+      ev.Str("to", BasketHedgeStatusName(newStatus));
+      ev.Emit();
+     }
   }
 //+------------------------------------------------------------------+
 //|                                                                  |
