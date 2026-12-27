@@ -11,6 +11,11 @@ Entry format:
 - **Requested by:** <project and/or `.scratch/<feature-slug>` ticket or issue link>
 ```
 
+## 2026-12-27 - Implement `SetPosition(double)` stub on `Container`
+- **What:** `Container` now implements `iGuiObject::SetPosition(double _y)` as a silent `return false;` stub, matching `Grid`'s existing stub for the same price-anchor overload. Pixel-positioned composites do not support chart price anchoring.
+- **Why:** `SetPosition(double)` was added to `iGuiObject`, leaving `Container` abstract (`cannot instantiate abstract class`) and breaking any consumer that declares a `Container` variable.
+- **Requested by:** `MQL5_Projects` `Hedging_DCA` (`Gui.mqh` compile failure; same error surfaced in `TestLibrary`).
+
 ## 2026-12-26 - Fix structured logging review findings
 - **What:** `run_started` now always carries `tester`/`optimization` booleans and zero `run_stopped` counts/duration; `LogEvent::Int`/`Num`/`Price` accept `includeZero` for fields that must appear even when zero (`tp_changed`/`sl_changed` `old`/`new`, `profit_distance_changed`/`hedge_distance_changed` `old`/`new`, `button_clicked` `return_code`); HedgeTrade distances round to symbol digits; event counts only include events actually written before the file sink failed; Trade `Update()` emits its status transition after `AddExit()`/`CalculatePNL()` and closed outcomes read history deals so `exit_price`/`realized_pnl` are populated; failed close/modify errors include the attempted volume/price; HedgeTrade rollup close P&L uses updated child P&L.
 - **Why:** Make Summary leaf/rollup outcomes and zero-valued fields accurate for human and AI analysis.
