@@ -5,6 +5,7 @@
 //+------------------------------------------------------------------+
 #property copyright "Copyright 2025, MetaQuotes Ltd."
 #property link      "https://www.mql5.com"
+#include <MQL5_Library\Logging\Logger.mqh>
 //+------------------------------------------------------------------+
 //|                                                                  |
 //+------------------------------------------------------------------+
@@ -27,14 +28,32 @@ public:
       font = _font;
      }
      
+     void              LogFailure(string op, string objectName, int error)
+       {
+        LogEvent ev = Logger.Error("Gui", "text_style_failed");
+        ev.Str("name", objectName);
+        ev.Str("op", op);
+        ev.Int("error", error);
+        ev.Emit();
+       }
+
      bool              Apply(string objectName)
      {
       if(!ObjectSetString(0, objectName, OBJPROP_FONT, font))
+        {
+         LogFailure("apply", objectName, GetLastError());
          return false;
+        }
       if(!ObjectSetInteger(0, objectName, OBJPROP_FONTSIZE, size))
+        {
+         LogFailure("apply", objectName, GetLastError());
          return false;
+        }
       if(!ObjectSetInteger(0, objectName, OBJPROP_COLOR, textColor))
+        {
+         LogFailure("apply", objectName, GetLastError());
          return false;
+        }
       return true;
      }
   };

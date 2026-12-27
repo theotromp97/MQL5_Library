@@ -11,6 +11,37 @@
 #include <MQL5_Library\HedgeTrade\HedgeClasses.mqh>
 
 //+------------------------------------------------------------------+
+//| Logging helpers                                                  |
+//+------------------------------------------------------------------+
+int HedgeSymbolDigits(string sym)
+  {
+   if(sym != "")
+     {
+      int digits = (int)SymbolInfoInteger(sym, SYMBOL_DIGITS);
+      if(digits > 0)
+         return digits;
+     }
+   return _Digits;
+  }
+
+string HedgeStatusName(HedgeStatus value)
+  {
+   switch(value)
+     {
+      case HedgeStatus_Open:     return "open";
+      case HedgeStatus_Filled:   return "filled";
+      case HedgeStatus_Balanced: return "balanced";
+      case HedgeStatus_Hedged:   return "hedged";
+      case HedgeStatus_Trimming: return "trimming";
+      case HedgeStatus_Trimmed:  return "trimmed";
+      case HedgeStatus_Closed:   return "closed";
+      case HedgeStatus_Closing:  return "closing";
+      case HedgeStatus_Cancelled:return "cancelled";
+     }
+   return "none";
+  }
+
+//+------------------------------------------------------------------+
 //|                                                                  |
 //+------------------------------------------------------------------+
 class HedgeTrade
@@ -28,6 +59,12 @@ private:
    void              UpdateStatus();
    void              UpdateStatus2();
    void              CalculatePnl();
+
+   void              LogStatusChange(HedgeStatus from, HedgeStatus to);
+   void              LogHedgeError(string eventName, string op);
+   void              LogHedgeOrderPlaced(Trade &trade, double volume, double entry, double tp);
+   void              LogTrimResult(bool ok, double volume);
+   void              LogDistanceChange(string eventName, double oldValue, double newValue);
 
 public:
    string            symbol;
@@ -107,7 +144,8 @@ bool HedgeTrade::TrimUsingProfit()
       lots = lots > initialTrade.totalVolume ? initialTrade.totalVolume : lots;
       if(lots >= 0.01)
         {
-         initialTrade.ClosePartial(lots);
+         bool ok = initialTrade.ClosePartial(lots);
+         LogTrimResult(ok, lots);
          return true;
         }
      }
@@ -117,7 +155,8 @@ bool HedgeTrade::TrimUsingProfit()
       double lots = MathFloor(_collectedProfit / profitPerLot * 100) / 100;         // * 100 / 100 to floor on 0.01 lots;
       if(lots >= 0.01)
         {
-         initialTrade.ClosePartial(lots);
+         bool ok = initialTrade.ClosePartial(lots);
+         LogTrimResult(ok, lots);
          return true;
         }
      }
@@ -143,7 +182,7 @@ void HedgeTrade::BalanceHedge()
       initialTrade = new Trade(tradeManager);
       //if(!initialTrade.Enter(symbol, initialDirection, _volume, _entry, _tp, 0.0))
       if(!initialTrade.SetStopOrder(symbol, initialDirection, _volume, _entry, _tp))
-         printf("Error in Setting Stop Order");
+         LogHedgeError("initial_order_failed", "balance_initial");
       return;
      }
 
@@ -161,7 +200,9 @@ void HedgeTrade::BalanceHedge()
       double _tp = _direction == DirectionLong ? _entry + profitDistance : _entry - profitDistance;
       hedgeTrade = new Trade(tradeManager);
       if(!hedgeTrade.SetStopOrder(symbol, _direction, _volume, _entry, _tp))
-         printf("Error in Setting Stop Order");
+         LogHedgeError("hedge_setup_failed", "balance_hedge");
+      else
+         LogHedgeOrderPlaced(hedgeTrade, _volume, _entry, _tp);
       return;
      }
   }
@@ -193,6 +234,7 @@ void HedgeTrade::UpdateStatus()
    hedgeTrade.Update();
 
    lastStatus = status;
+   HedgeStatus from = status;
 
 // update status
    if(initialTrade.IsClosed() && hedgeTrade.IsOpened() == false && hedgeTrade.IsFilled() == false)
@@ -207,6 +249,8 @@ void HedgeTrade::UpdateStatus()
          else
             if((initialTrade.IsOpened() || initialTrade.IsCancelled()) && hedgeTrade.IsOpened())
                status = HedgeStatus_Open;
+   if(status != from)
+      LogStatusChange(from, status);
   }
 
 
@@ -215,9 +259,11 @@ void HedgeTrade::UpdateStatus()
 //+------------------------------------------------------------------+
 void HedgeTrade::TransitionToState(HedgeStatus newStatus)
   {
+   HedgeStatus from = status;
    _onStateEntry = true;
    lastStatus = status;
    status = newStatus;
+   LogStatusChange(from, newStatus);
   }
 
 //+------------------------------------------------------------------+
@@ -349,7 +395,22 @@ bool HedgeTrade::Open(string _symbol, TradeDirection direction, double volume, d
 
 // enter long or short depending on direction
    double tp = direction == DirectionLong ? entry + profitDistance : entry - profitDistance;
-   return initialTrade.Enter(symbol, direction, volume, entry, tp, 0.0);
+   bool ok = initialTrade.Enter(symbol, direction, volume, entry, tp, 0.0);
+   if(ok)
+     {
+      LogEvent ev = Logger.Info("HedgeTrade", "opened");
+      ev.Str("symbol", symbol);
+      ev.Str("direction", TradeDirectionName(direction));
+      ev.Num("volume", volume, 2);
+      ev.Price("entry", entry, HedgeSymbolDigits(symbol));
+      ev.Num("profit_distance", profitDistance, HedgeSymbolDigits(symbol));
+      ev.Num("hedge_distance", hedgeDistance, HedgeSymbolDigits(symbol));
+      ev.Int("initial_ticket", (long)initialTrade.ticketID);
+      ev.Emit();
+     }
+   else
+      LogHedgeError("open_failed", "open");
+   return ok;
   }
 
 
@@ -359,7 +420,90 @@ bool HedgeTrade::Open(string _symbol, TradeDirection direction, double volume, d
 bool HedgeTrade::Close()
   {
    TransitionToState(HedgeStatus_Closing);
+   LogEvent ev = Logger.Info("HedgeTrade", "close_requested");
+   ev.Int("initial_ticket", (long)initialTrade.ticketID);
+   ev.Int("hedge_ticket", (long)hedgeTrade.ticketID);
+   ev.Emit();
    return true;
+  }
+
+//+------------------------------------------------------------------+
+void HedgeTrade::LogStatusChange(HedgeStatus from, HedgeStatus to)
+  {
+   if(from == to)
+      return;
+   bool closing = (to == HedgeStatus_Closed);
+   LogEvent ev = Logger.Info("HedgeTrade", closing ? "closed" : "status_changed");
+   if(closing)
+      ev.Rollup(true);
+   ev.Int("initial_ticket", (long)initialTrade.ticketID);
+   ev.Int("hedge_ticket", (long)hedgeTrade.ticketID);
+   ev.Str("from", HedgeStatusName(from));
+   ev.Str("to", HedgeStatusName(to));
+   if(closing)
+     {
+      ev.Num("realized_pnl", initialTrade.realizedPNL + hedgeTrade.realizedPNL, 2);
+      ev.Num("total_pnl", initialTrade.totalPNL + hedgeTrade.totalPNL, 2);
+      ev.Num("collected_profit", _collectedProfit, 2);
+     }
+   ev.Emit();
+  }
+
+void HedgeTrade::LogHedgeError(string eventName, string op)
+  {
+   LogEvent ev = Logger.Error("HedgeTrade", eventName);
+   ev.Str("op", op);
+   ev.Int("initial_ticket", (long)initialTrade.ticketID);
+   ev.Int("hedge_ticket", (long)hedgeTrade.ticketID);
+   ev.Str("symbol", symbol);
+   ev.Str("direction", TradeDirectionName(initialDirection));
+   ev.Int("retcode", (long)tradeManager.ResultRetcode());
+   ev.Str("retcode_desc", tradeManager.ResultRetcodeDescription());
+   ev.Emit();
+  }
+
+void HedgeTrade::LogHedgeOrderPlaced(Trade &trade, double volume, double entry, double tp)
+  {
+   LogEvent ev = Logger.Info("HedgeTrade", "hedge_order_placed");
+   ev.Int("initial_ticket", (long)initialTrade.ticketID);
+   ev.Int("hedge_ticket", (long)trade.ticketID);
+   ev.Str("direction", TradeDirectionName(trade.direction));
+   ev.Num("volume", volume, 2);
+   ev.Price("entry", entry, HedgeSymbolDigits(symbol));
+   ev.Price("tp", tp, HedgeSymbolDigits(symbol));
+   ev.Emit();
+  }
+
+void HedgeTrade::LogTrimResult(bool ok, double volume)
+  {
+   if(ok)
+     {
+      LogEvent ev = Logger.Info("HedgeTrade", "trimmed");
+      ev.Int("initial_ticket", (long)initialTrade.ticketID);
+      ev.Int("hedge_ticket", (long)hedgeTrade.ticketID);
+      ev.Num("volume", volume, 2);
+      ev.Num("collected_profit", _collectedProfit, 2);
+      ev.Emit();
+     }
+   else
+      LogHedgeError("trim_failed", "trim");
+  }
+
+void HedgeTrade::LogDistanceChange(string eventName, double oldValue, double newValue)
+  {
+   // Uninitialised HedgeTrade instances can hold garbage in distance fields; never log it.
+   if(!MathIsValidNumber(oldValue) || MathAbs(oldValue) > 1000000000.0)
+      oldValue = 0.0;
+   if(!MathIsValidNumber(newValue) || MathAbs(newValue) > 1000000000.0)
+      newValue = 0.0;
+   if(oldValue == newValue)
+      return;
+   LogEvent ev = Logger.Info("HedgeTrade", eventName);
+   ev.Int("initial_ticket", (long)initialTrade.ticketID);
+   ev.Int("hedge_ticket", (long)hedgeTrade.ticketID);
+   ev.Num("old", oldValue, HedgeSymbolDigits(symbol), true);
+   ev.Num("new", newValue, HedgeSymbolDigits(symbol), true);
+   ev.Emit();
   }
 
 //+------------------------------------------------------------------+
@@ -395,7 +539,10 @@ void HedgeTrade::OpenHedge()
         }
       double volume = initialTrade.totalVolume;
       double tp = direction == DirectionLong ? entry + profitDistance : entry - profitDistance;
-      hedgeTrade.SetStopOrder(symbol, direction, volume, entry, tp);
+      if(hedgeTrade.SetStopOrder(symbol, direction, volume, entry, tp))
+         LogHedgeOrderPlaced(hedgeTrade, volume, entry, tp);
+      else
+         LogHedgeError("hedge_setup_failed", "open_hedge");
      }
   }
 //+------------------------------------------------------------------+
@@ -405,7 +552,9 @@ void HedgeTrade::SetHedgeDistance(double distance)
   {
    if(hedgeTrade.IsFilled())
       return;
+   double oldValue = hedgeDistance;
    hedgeDistance = distance;
+   LogDistanceChange("hedge_distance_changed", oldValue, hedgeDistance);
 
 // open hedge if hedge is not yet opened
    if(hedgeTrade.IsOpened() == false)
@@ -426,7 +575,9 @@ void HedgeTrade::ResetHedgeDistance()
   {
    if(hedgeTrade.IsFilled())
       return;
+   double oldValue = hedgeDistance;
    hedgeDistance = initialHedgeDistance;
+   LogDistanceChange("hedge_distance_changed", oldValue, hedgeDistance);
 
 // open hedge if hedge is not yet opened
    if(hedgeTrade.IsOpened() == false)
@@ -444,7 +595,9 @@ void HedgeTrade::ResetHedgeDistance()
 //+------------------------------------------------------------------+
 void HedgeTrade::SetProfitDistance(double distance)
   {
+   double oldValue = profitDistance;
    profitDistance = distance;
+   LogDistanceChange("profit_distance_changed", oldValue, profitDistance);
    if(initialTrade.IsFilled() == true || initialTrade.IsOpened() == true)
      {
       initialTrade.SetTakeProfitRel(profitDistance);
@@ -459,7 +612,9 @@ void HedgeTrade::SetProfitDistance(double distance)
 //+------------------------------------------------------------------+
 void HedgeTrade::ResetProfitDistance()
   {
+   double oldValue = profitDistance;
    profitDistance = initialProfitDistance;
+   LogDistanceChange("profit_distance_changed", oldValue, profitDistance);
    if(initialTrade.IsFilled() == true || initialTrade.IsOpened() == true)
      {
       initialTrade.SetTakeProfitRel(profitDistance);

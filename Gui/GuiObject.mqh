@@ -8,6 +8,7 @@
 
 #include <MQL5_Library\Gui\Interfaces\iGuiObject.mqh>
 #include <MQL5_Library\Gui\ObjectStyle.mqh>
+#include <MQL5_Library\Logging\Logger.mqh>
 //+------------------------------------------------------------------+
 //|                                                                  |
 //+------------------------------------------------------------------+
@@ -66,6 +67,27 @@ public:
       return objectType;
      }
 
+   //+------------------------------------------------------------------+
+   //| Logging helpers                                                  |
+   //+------------------------------------------------------------------+
+   void              LogObjectEvent(string eventName)
+     {
+      LogEvent ev = Logger.Debug("Gui", eventName);
+      ev.Str("name", name);
+      ev.Emit();
+     }
+
+   void              LogObjectFailure(string op, int error = -1)
+     {
+      if(error < 0)
+         error = GetLastError();
+      LogEvent ev = Logger.Error("Gui", "object_failed");
+      ev.Str("op", op);
+      ev.Str("name", name);
+      ev.Int("error", error);
+      ev.Emit();
+     }
+
    virtual bool              Create()
      {
       return false;
@@ -77,11 +99,12 @@ public:
         {
          if(!ObjectDelete(0, name))
            {
-            Print(StringFormat("Cannot Delete %s.", name));
+            LogObjectFailure("delete");
             return false;
            }
+         created = false;
+         LogObjectEvent("object_deleted");
         }
-      created = false;
       return true;
      }
 
@@ -91,13 +114,17 @@ public:
       
       if(created)
         {
-        objectStyle.Apply(name);
+        if(objectStyle.Apply(name))
+           LogObjectEvent("object_styled");
         }
      }
 
    bool              Show()
      {
-      return Create();
+      if(!Create())
+         return false;
+      LogObjectEvent("object_shown");
+      return true;
      }
 
    bool              Hide()
@@ -106,11 +133,12 @@ public:
          return true;
       if(!ObjectDelete(0, name))
         {
-         Print(StringFormat("Cannot hide/Delete %s.", name));
+         LogObjectFailure("hide");
          return false;
         }
 
       created = false;
+      LogObjectEvent("object_hidden");
       return true ;
      }
 
@@ -121,7 +149,10 @@ public:
      {
       if(!created)
          return false;
-      return objectStyle.Apply(name);
+      if(!objectStyle.Apply(name))
+         return false;
+      LogObjectEvent("object_styled");
+      return true;
      }
    //+------------------------------------------------------------------+
    //|                                                                  |
@@ -135,11 +166,22 @@ public:
          return false;
         }
       if(!ObjectSetInteger(0, name, OBJPROP_XDISTANCE, x + _relX))
+        {
+         LogObjectFailure("move");
          return false;
+        }
       if(! ObjectSetInteger(0, name, OBJPROP_YDISTANCE, y + _relY))
+        {
+         LogObjectFailure("move");
          return false;
+        }
       x = x + _relX;
       y = y + _relY;
+      LogEvent ev = Logger.Debug("Gui", "object_moved");
+      ev.Str("name", name);
+      ev.Int("x", x);
+      ev.Int("y", y);
+      ev.Emit();
       return true;
      }
 
@@ -156,9 +198,20 @@ public:
       x = _x;
       y = _y;
       if(!ObjectSetInteger(0, name, OBJPROP_XDISTANCE, x))
+        {
+         LogObjectFailure("set_position");
          return false;
+        }
       if(!ObjectSetInteger(0, name, OBJPROP_YDISTANCE, y))
+        {
+         LogObjectFailure("set_position");
          return false;
+        }
+      LogEvent ev = Logger.Debug("Gui", "object_moved");
+      ev.Str("name", name);
+      ev.Int("x", x);
+      ev.Int("y", y);
+      ev.Emit();
       return true;
      }
 
@@ -179,7 +232,14 @@ public:
       y_start = _y;
       y_end = _y;
       if(!ObjectSetDouble(0, name, OBJPROP_PRICE, _y))
+        {
+         LogObjectFailure("set_position");
          return false;
+        }
+      LogEvent ev = Logger.Debug("Gui", "object_moved");
+      ev.Str("name", name);
+      ev.Num("price", _y, _Digits + 1);
+      ev.Emit();
       return true;
      }
    //+------------------------------------------------------------------+
@@ -191,8 +251,15 @@ public:
          return false;
 
       if(!ObjectSetInteger(0, name, OBJPROP_XSIZE, _width))
+        {
+         LogObjectFailure("set_width");
          return false;
+        }
       width = _width;
+      LogEvent ev = Logger.Debug("Gui", "object_styled");
+      ev.Str("name", name);
+      ev.Int("width", width);
+      ev.Emit();
       return true;
      }
    //+------------------------------------------------------------------+
@@ -204,8 +271,15 @@ public:
          return false;
 
       if(!ObjectSetInteger(0, name, OBJPROP_YSIZE, _height))
+        {
+         LogObjectFailure("set_height");
          return false;
+        }
       height = height;
+      LogEvent ev = Logger.Debug("Gui", "object_styled");
+      ev.Str("name", name);
+      ev.Int("height", _height);
+      ev.Emit();
       return true;
      }
    //+------------------------------------------------------------------+

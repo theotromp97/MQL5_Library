@@ -72,7 +72,11 @@ public:
       // Check if row and column is correct
       if(row < 0 || row > totalRows - 1 || column < 0 || column > totalColumns - 1)
         {
-         printf("wrong row/column number");
+         LogEvent ev = Logger.Error("Gui", "add_child_failed");
+         ev.Str("reason", "invalid cell");
+         ev.Int("row", row);
+         ev.Int("column", column);
+         ev.Emit();
          return false;
         }
 
@@ -83,7 +87,10 @@ public:
       int index = GetCellIndex(row, column);
       if(index > ArraySize(children))
         {
-         printf("wrong children array index");
+         LogEvent ev = Logger.Error("Gui", "add_child_failed");
+         ev.Str("reason", "invalid index");
+         ev.Int("index", index);
+         ev.Emit();
          return false;
         }
 

@@ -35,34 +35,65 @@ public:
       if(created)
          return true;
       if(!ObjectCreate(0, name, objectType, 0, x, y, x+width, y+height))
+        {
+         LogObjectFailure("create_button");
          return false;
+        }
       if(!ObjectSetString(0, name, OBJPROP_TEXT, text))
+        {
+         LogObjectFailure("set_text");
          return false;
+        }
       if(!ObjectSetInteger(0, name, OBJPROP_XDISTANCE, x))
+        {
+         LogObjectFailure("set_position");
          return false;
+        }
       if(!ObjectSetInteger(0, name, OBJPROP_YDISTANCE, y))
+        {
+         LogObjectFailure("set_position");
          return false;
+        }
       if(!ObjectSetInteger(0, name, OBJPROP_XSIZE, width))
+        {
+         LogObjectFailure("set_width");
          return false;
+        }
       if(!ObjectSetInteger(0, name, OBJPROP_YSIZE, height))
+        {
+         LogObjectFailure("set_height");
          return false;
+        }
       textStyle.Apply(name);
       objectStyle.Apply(name);
       visible = true;
       created = true;
+      LogObjectEvent("object_created");
       return true;
      }
 
    bool              SetButtonState(bool _clicked)
      {
-      return ObjectSetInteger(0, name, OBJPROP_STATE, _clicked);
+      bool ok = ObjectSetInteger(0, name, OBJPROP_STATE, _clicked);
+      if(!ok)
+         LogObjectFailure("set_state");
+      return ok;
      }
    bool               IsClicked(bool resetButtonState = true)
      {
-      long retVal = ObjectGetInteger(0, name, OBJPROP_STATE);
-      if(resetButtonState)
-         ObjectSetInteger(0, name, OBJPROP_STATE, BTN_STATE_NotClicked);
-      return retVal == 1;
+      bool clicked = ReadClickState(resetButtonState);
+      if(clicked)
+        {
+         LogEvent ev = Logger.Info("Gui", "button_clicked");
+         ev.Str("name", name);
+         ev.Int("return_code", returnCode, true);
+         ev.Emit();
+        }
+      return clicked;
+     }
+   bool               IsClickedQuiet(bool resetButtonState = true)
+     {
+      return ReadClickState(resetButtonState);
      }
    //+------------------------------------------------------------------+
    int               IsClickedRetVal()
@@ -75,6 +106,15 @@ public:
         {
          return BTN_RetVal_None;
         }
+     }
+
+private:
+   bool              ReadClickState(bool resetButtonState)
+     {
+      long retVal = ObjectGetInteger(0, name, OBJPROP_STATE);
+      if(resetButtonState)
+         ObjectSetInteger(0, name, OBJPROP_STATE, BTN_STATE_NotClicked);
+      return retVal == 1;
      }
   };
 //+------------------------------------------------------------------+

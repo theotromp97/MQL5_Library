@@ -37,7 +37,10 @@ public:
       if(!created)
          return false;
       if(!ObjectSetString(0, name, OBJPROP_TEXT, _text))
+        {
+         LogObjectFailure("set_text");
          return false;
+        }
       text = _text;
       return true;
      }
@@ -47,7 +50,10 @@ public:
       if(!created)
          return false;
       textStyle = _textStyle;
-      return textStyle.Apply(name);
+      if(!textStyle.Apply(name))
+         return false;
+      LogObjectEvent("object_styled");
+      return true;
      }
   };
 //+------------------------------------------------------------------+

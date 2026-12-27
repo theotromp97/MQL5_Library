@@ -28,10 +28,14 @@ public:
       if(created)
          return true;
       if(!ObjectCreate(0, name, objectType, 0, 0, y_start, x_end, y_end))
+        {
+         LogObjectFailure("create_hline");
          return false;
+        }
       ApplyObjectStyle();
       visible = true;
       created = true;
+      LogObjectEvent("object_created");
       return true;
      }
    bool              ApplyObjectStyle() override
@@ -41,7 +45,10 @@ public:
 
       // HLine line color is set by Color instead of background color
       if(!ObjectSetInteger(0, name, OBJPROP_COLOR, objectStyle.bgColor))
+        {
+         LogObjectFailure("set_color");
          return false;
+        }
       return true;
      }
   };
